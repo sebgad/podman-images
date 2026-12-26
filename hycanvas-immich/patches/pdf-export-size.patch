@@ -1,0 +1,188 @@
+diff --git a/backend/internal/render/pdf.go b/backend/internal/render/pdf.go
+index 64f579ec..10094a33 100644
+--- a/backend/internal/render/pdf.go
++++ b/backend/internal/render/pdf.go
+@@ -1095,7 +1095,7 @@ func transformMatrix(node map[string]any) (a, b, cc, d, e, f float64) {
+ // tags in reading order, and the name that titles it.
+ type pdfPage struct {
+ 	content  []byte
+-	w, h     float64
++	w, h     float64 // page box, in points
+ 	tags     []pdfTag
+ 	name     string
+ 	images   []*pdfImage
+@@ -1189,13 +1189,27 @@ func ToDeckPDF(file Design, src ...ImageSource) ([]byte, error) {
+ 	return assemblePDF(out, fonts, pdfLang(file)), nil
+ }
+ 
++// pdfPointsPerPx is how many PDF points (1/72 inch) one design px covers. A
++// file without a usable dpi is 96, the default every design is created with.
++func pdfPointsPerPx(file Design) float64 {
++	dpi := asNum(file["dpi"])
++	if dpi <= 0 {
++		dpi = 96
++	}
++	return 72 / dpi
++}
++
+ // renderPDFPage draws one page and collects the structure tags it produced.
+ func renderPDFPage(file Design, page map[string]any, src ImageSource, fonts []*embeddedFont) pdfPage {
+ 	w, h := asNum(page["width"]), asNum(page["height"])
+ 
+ 	c := &pdfCtx{boxes: pageBoxMap(page), src: src, fonts: fonts, used: map[*embeddedFont]bool{}, file: file, pageW: w, pageH: h, alpha: 1}
+-	// Flip to design space (top-left origin, y-down).
+-	c.op("1 0 0 -1 0 " + pn(h) + " cm")
++	// Map design space (px, top-left origin, y-down) onto the page (points,
++	// bottom-left origin, y-up). Everything below draws in design px. The scale
++	// keeps more digits than pn does: it multiplies every coordinate.
++	k := pdfPointsPerPx(file)
++	ks := strconv.FormatFloat(math.Round(k*1e8)/1e8, 'f', -1, 64)
++	c.op(ks + " 0 0 -" + ks + " 0 " + pn(h*k) + " cm")
+ 	// Background. Purely presentational, so it is an artifact: a screen reader
+ 	// should never announce the slide's backdrop.
+ 	if bg := asObj(page["background"]); bg != nil {
+@@ -1235,7 +1249,7 @@ func renderPDFPage(file Design, page map[string]any, src ImageSource, fonts []*e
+ 			pageFonts = append(pageFonts, f)
+ 		}
+ 	}
+-	return pdfPage{content: c.buf.Bytes(), w: w, h: h, tags: ordered, name: asStr(page["name"]), images: c.images, fonts: pageFonts, gstates: c.gstates, shadings: c.shadings, forms: c.forms}
++	return pdfPage{content: c.buf.Bytes(), w: w * k, h: h * k, tags: ordered, name: asStr(page["name"]), images: c.images, fonts: pageFonts, gstates: c.gstates, shadings: c.shadings, forms: c.forms}
+ }
+ 
+ // assemblePDF writes a valid PDF over one or more pages, registering the base-14
+diff --git a/backend/internal/render/pdf_test.go b/backend/internal/render/pdf_test.go
+index 9b724200..a43ab050 100644
+--- a/backend/internal/render/pdf_test.go
++++ b/backend/internal/render/pdf_test.go
+@@ -17,7 +17,7 @@ func TestToPDF(t *testing.T) {
+ 	s := string(pdf)
+ 	for _, m := range []string{
+ 		"/Type /Catalog", "/Type /Pages", "/Type /Page",
+-		"/MediaBox [0 0 200 100]", "/BaseFont /Helvetica",
++		"/MediaBox [0 0 150 75]", "/BaseFont /Helvetica",
+ 		" re\n", // rect op (background + rect node)
+ 		" Tj\n", // text op
+ 		" c\n",  // ellipse/curve op
+@@ -334,3 +334,41 @@ func TestPDFEffectEdgeCases(t *testing.T) {
+ 		t.Errorf("chart+shadow should draw exactly one composed image, got %d Do ops", ims)
+ 	}
+ }
++
++// A PDF point is 1/72 inch and a design px is 1/dpi inch, so the page box and
++// the content must both be scaled for the page to print at its physical size.
++func TestPDFPageKeepsPhysicalSize(t *testing.T) {
++	for _, tc := range []struct {
++		name     string
++		dpi      any
++		box, ctm string
++	}{
++		{"96 dpi", 96.0, "/MediaBox [0 0 150 75]", "0.75 0 0 -0.75 0 75 cm"},
++		{"300 dpi", 300.0, "/MediaBox [0 0 48 24]", "0.24 0 0 -0.24 0 24 cm"},
++		{"missing dpi", nil, "/MediaBox [0 0 150 75]", "0.75 0 0 -0.75 0 75 cm"},
++		{"zero dpi", 0.0, "/MediaBox [0 0 150 75]", "0.75 0 0 -0.75 0 75 cm"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			d := sampleDesign()
++			if tc.dpi != nil {
++				d["dpi"] = tc.dpi
++			}
++			one, err := ToPDF(d, 0)
++			if err != nil {
++				t.Fatalf("ToPDF: %v", err)
++			}
++			deck, err := ToDeckPDF(d)
++			if err != nil {
++				t.Fatalf("ToDeckPDF: %v", err)
++			}
++			for _, out := range []string{string(one), string(deck)} {
++				if !strings.Contains(out, tc.box) {
++					t.Errorf("page box: want %q", tc.box)
++				}
++				if !strings.Contains(out, tc.ctm) {
++					t.Errorf("content transform: want %q", tc.ctm)
++				}
++			}
++		})
++	}
++}
+diff --git a/frontend/src/components/editor/ExportDialog.tsx b/frontend/src/components/editor/ExportDialog.tsx
+index dd012790..7a7d57f7 100644
+--- a/frontend/src/components/editor/ExportDialog.tsx
++++ b/frontend/src/components/editor/ExportDialog.tsx
+@@ -6,7 +6,7 @@
+ import { useEffect, useId, useMemo, useRef, useState } from "react";
+ import { compileAttribution, attributionText } from "@hc/stock";
+ import { AlertTriangle, ShieldAlert, Image as ImageIcon, FileText, Shapes, Download, Film } from "lucide-react";
+-import { toSvg, rasterDimensions, encodeApng, encodeGif, designPageToLottie, deckToPptx, type PptxImage, type PptxRaster } from "@hc/export";
++import { toSvg, rasterDimensions, pdfPageSize, encodeApng, encodeGif, designPageToLottie, deckToPptx, type PptxImage, type PptxRaster } from "@hc/export";
+ import { worldAABB } from "@hc/editor";
+ import { resolveAssetUrl } from "@/lib/sdk";
+ import { zipFiles, type ZipEntry } from "@/lib/zip";
+@@ -483,8 +483,7 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () =>
+           const canvas = renderPageCanvas(doc, i, scale, true);
+           const pg = doc.pages[i];
+           if (!canvas || !pg) continue;
+-          const w = Math.round(pg.width);
+-          const h = Math.round(pg.height);
++          const { width: w, height: h } = pdfPageSize(pg, doc.dpi ?? 96);
+           const orient = w >= h ? "landscape" : "portrait";
+           if (!pdf) pdf = new jsPDF({ unit: "pt", format: [w, h], orientation: orient });
+           else pdf.addPage([w, h], orient);
+diff --git a/packages/export/src/__tests__/export.test.ts b/packages/export/src/__tests__/export.test.ts
+index 1d5e0fa8..686e3663 100644
+--- a/packages/export/src/__tests__/export.test.ts
++++ b/packages/export/src/__tests__/export.test.ts
+@@ -5,6 +5,7 @@ import {
+   applyPreset,
+   toPreset,
+   ExportError,
++  pdfPageSize,
+   preflight,
+   rasterDimensions,
+   resolvePages,
+@@ -45,6 +46,24 @@ describe("resolvePages (FR-1, Section 9)", () => {
+   });
+ });
+ 
++describe("pdfPageSize", () => {
++  it("converts design px to points, so the page keeps its physical size", () => {
++    // A4 at 96 dpi: 794x1123 px is 210x297 mm, which is 595x842 pt.
++    const a4 = pdfPageSize({ width: 794, height: 1123 }, 96);
++    expect(a4.width).toBeCloseTo(595.5, 6);
++    expect(a4.height).toBeCloseTo(842.25, 6);
++  });
++
++  it("follows the design's own dpi", () => {
++    expect(pdfPageSize({ width: 300, height: 600 }, 300)).toEqual({ width: 72, height: 144 });
++  });
++
++  it("falls back to 96 dpi when the design has no usable dpi", () => {
++    expect(pdfPageSize({ width: 96, height: 192 })).toEqual({ width: 72, height: 144 });
++    expect(pdfPageSize({ width: 96, height: 192 }, 0)).toEqual({ width: 72, height: 144 });
++  });
++});
++
+ describe("rasterDimensions (FR-3, AC-2)", () => {
+   it("2x scale and explicit 300 DPI produce correct pixel dimensions", () => {
+     const page = { width: 800, height: 600 };
+diff --git a/packages/export/src/dimensions.ts b/packages/export/src/dimensions.ts
+index 25d6b328..1cc9f1f3 100644
+--- a/packages/export/src/dimensions.ts
++++ b/packages/export/src/dimensions.ts
+@@ -36,3 +36,16 @@ export function rasterDimensions(
+     dpi: scale * sourceDpi,
+   };
+ }
++
++/**
++ * A page's size in PDF points (1/72 inch), so the PDF keeps the design's
++ * physical size. Unrounded: PDF page boxes are real numbers, and rounding would
++ * shift the page away from the size the design was laid out at.
++ */
++export function pdfPageSize(
++  page: { width: number; height: number },
++  sourceDpi = 96,
++): { width: number; height: number } {
++  const pointsPerPx = 72 / (sourceDpi > 0 ? sourceDpi : 96);
++  return { width: page.width * pointsPerPx, height: page.height * pointsPerPx };
++}

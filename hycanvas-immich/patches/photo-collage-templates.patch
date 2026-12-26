@@ -1,0 +1,877 @@
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 4e6486e3..d64d23fa 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -29,7 +29,7 @@ Keep pull requests focused, describe what changed and why, and reference the iss
+ 
+ ## Contributing a template
+ 
+-A small template library is the most common gap people point out in any design tool, so templates are one of the most useful contributions. Built-in templates are compact JSON specs in `scripts/templates/` (140 today), compiled into the binary:
++A small template library is the most common gap people point out in any design tool, so templates are one of the most useful contributions. Built-in templates are compact JSON specs in `scripts/templates/` (146 today), compiled into the binary:
+ 
+ 1. Copy a spec close to what you want (for example `scripts/templates/a4-invoice.json`) to a new file with a unique `id`.
+ 2. Edit the size, pages, and nodes: hex colours, text blocks, shapes, buttons, icons, and picture slots. Use fonts from the in-app font catalog, and only images you have the right to contribute under the AGPL.
+diff --git a/README.md b/README.md
+index 4ba64d98..faf78d60 100644
+--- a/README.md
++++ b/README.md
+@@ -20,7 +20,7 @@
+   <a href="https://youtu.be/Btai2nGP7VU"><b>Watch the one-minute film</b></a>
+ </p>
+ 
+-HyCanvas is a design editor that runs in the browser: social posts, posters, presentations, videos, whiteboards, docs and sheets, all in one app. Start from one of 140 templates or a blank page, edit everything on it, and export PNG, JPG, PDF, SVG, PPTX, MP4 or GIF with no watermark. Every feature is free, and you can run the whole thing on your own server with one Docker command.
++HyCanvas is a design editor that runs in the browser: social posts, posters, presentations, videos, whiteboards, docs and sheets, all in one app. Start from one of 146 templates or a blank page, edit everything on it, and export PNG, JPG, PDF, SVG, PPTX, MP4 or GIF with no watermark. Every feature is free, and you can run the whole thing on your own server with one Docker command.
+ 
+ It is pre-1.0 and moves fast, with a new release every week or two. Bug reports are very welcome.
+ 
+@@ -44,7 +44,7 @@ It is pre-1.0 and moves fast, with a new release every week or two. Bug reports
+   <tr>
+     <td width="50%" valign="top">
+       <img src=".github/readme/templates.png" alt="The template gallery with flyers, social cards, posters and decks">
+-      <b>Templates.</b> 140 built-in templates across social, print, events, business and presentations, plus your own saved templates and PowerPoint imports.
++      <b>Templates.</b> 146 built-in templates across social, print, events, business and presentations, plus your own saved templates and PowerPoint imports.
+     </td>
+     <td width="50%" valign="top">
+       <img src=".github/readme/whiteboard.png" alt="A whiteboard with a three-column retrospective template">
+diff --git a/backend/internal/templates/seed.json b/backend/internal/templates/seed.json
+index 4bc4fac1..04460ce1 100644
+--- a/backend/internal/templates/seed.json
++++ b/backend/internal/templates/seed.json
+@@ -119,6 +119,12 @@
+ {"template":{"id":"infographic-stats","title":"Stats infographic","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["marketing","education"],"tags":["infographic","stats","data","remote work"],"style":{"palette":["#0f172a","#22d3ee","#ffffff","#94a3b8","#1e293b","#8b5cf6"],"typography":[{"role":"heading","family":"Manrope","weight":800},{"role":"body","family":"Inter","weight":400}],"styleTags":["modern","dark","data"]},"format":{"width":800,"height":2000,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"infographic-stats-p0-n1","kind":"text","label":"Title"},{"nodeId":"infographic-stats-p0-n5","kind":"text","label":"Stat 1 value"},{"nodeId":"infographic-stats-p0-n9","kind":"text","label":"Stat 2 value"},{"nodeId":"infographic-stats-p0-n13","kind":"text","label":"Stat 3 value"},{"nodeId":"infographic-stats-p0-n17","kind":"text","label":"Stat 4 value"},{"nodeId":"infographic-stats-p0-n21","kind":"text","label":"Source"}],"attributions":[],"version":1,"createdAt":"2026-07-04T00:00:00.000Z","updatedAt":"2026-07-04T00:00:00.000Z","designFileKey":"seed:infographic-stats"},"file":{"id":"tpl-infographic-stats","title":"Stats infographic","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"infographic-stats-page-0","name":"Infographic","width":800,"height":2000,"background":{"type":"solid","color":{"srgb":{"r":0.058823529411764705,"g":0.09019607843137255,"b":0.16470588235294117,"a":1}}},"children":[{"id":"infographic-stats-p0-n0","transform":{"x":64,"y":96,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":672,"height":28},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":672,"height":28,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"2026 report","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":20,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}},"letterSpacing":5,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n1","transform":{"x":64,"y":148,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":672,"height":140},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":672,"height":140,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Remote work,","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":56,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"lineHeight":{"mode":"multiple","value":1.12}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"by the numbers","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":56,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"lineHeight":{"mode":"multiple","value":1.12}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n2","transform":{"x":64,"y":320,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":640,"height":34},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":640,"height":34,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"What 12,400 knowledge workers told us this spring.","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":22,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n3","transform":{"x":96,"y":460,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":4,"height":1300},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.11764705882352941,"g":0.1607843137254902,"b":0.23137254901960785,"a":1}}}]},{"id":"infographic-stats-p0-n4","transform":{"x":84,"y":490,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":28,"height":28},"opacity":1,"blendMode":"normal","type":"shape","shape":"ellipse","fills":[{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}}]},{"id":"infographic-stats-p0-n5","transform":{"x":156,"y":460,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":103},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":103,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"73%","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":84,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n6","transform":{"x":156,"y":572,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":32},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":32,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Work hybrid or fully remote","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":24,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n7","transform":{"x":156,"y":616,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":540,"height":60},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":540,"height":60,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Up from 61% in 2024, and highest","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"among engineering and design teams.","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n8","transform":{"x":84,"y":830,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":28,"height":28},"opacity":1,"blendMode":"normal","type":"shape","shape":"ellipse","fills":[{"type":"solid","color":{"srgb":{"r":0.5450980392156862,"g":0.3607843137254902,"b":0.9647058823529412,"a":1}}}]},{"id":"infographic-stats-p0-n9","transform":{"x":156,"y":800,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":103},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":103,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"3.1 days","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":84,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.5450980392156862,"g":0.3607843137254902,"b":0.9647058823529412,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n10","transform":{"x":156,"y":912,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":32},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":32,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Average days at home per week","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":24,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n11","transform":{"x":156,"y":956,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":540,"height":60},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":540,"height":60,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Tuesday and Thursday remain the most","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"common anchor days in the office.","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n12","transform":{"x":84,"y":1170,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":28,"height":28},"opacity":1,"blendMode":"normal","type":"shape","shape":"ellipse","fills":[{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}}]},{"id":"infographic-stats-p0-n13","transform":{"x":156,"y":1140,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":103},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":103,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"42%","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":84,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n14","transform":{"x":156,"y":1252,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":32},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":32,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Would switch jobs to stay remote","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":24,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n15","transform":{"x":156,"y":1296,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":540,"height":60},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":540,"height":60,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Flexibility now outranks salary as the","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"second most cited retention factor.","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n16","transform":{"x":84,"y":1510,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":28,"height":28},"opacity":1,"blendMode":"normal","type":"shape","shape":"ellipse","fills":[{"type":"solid","color":{"srgb":{"r":0.5450980392156862,"g":0.3607843137254902,"b":0.9647058823529412,"a":1}}}]},{"id":"infographic-stats-p0-n17","transform":{"x":156,"y":1480,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":103},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":103,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"$6,800","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":84,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.5450980392156862,"g":0.3607843137254902,"b":0.9647058823529412,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n18","transform":{"x":156,"y":1592,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":32},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":560,"height":32,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Saved per year by skipping the commute","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":24,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n19","transform":{"x":156,"y":1636,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":540,"height":60},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":540,"height":60,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Transport, food, and childcare savings,","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"averaged across metro-area respondents.","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"infographic-stats-p0-n20","transform":{"x":64,"y":1856,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":90,"height":8},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}}],"cornerRadius":{"topLeft":4,"topRight":4,"bottomRight":4,"bottomLeft":4}},{"id":"infographic-stats-p0-n21","transform":{"x":64,"y":1892,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":640,"height":26},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":640,"height":26,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Source: Global Workplace Survey 2026, n = 12,400","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":18,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5803921568627451,"g":0.6392156862745098,"b":0.7215686274509804,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]}]}]}},
+ {"template":{"id":"linkedin-banner-safe","title":"LinkedIn Banner (Safe Zones)","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["social","business"],"tags":["linkedin","banner","profile"],"style":{"palette":["#0b1220","#22d3ee","#8b5cf6","#e2e8f0","#1e293b","#cbd5e1"],"typography":[{"role":"heading","family":"Manrope","weight":700},{"role":"body","family":"Inter","weight":600}],"styleTags":["modern","minimal"]},"format":{"width":1584,"height":396,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"linkedin-banner-safe-p0-n3","kind":"text","label":"Name","hint":"Your name, shown as the small eyebrow line"},{"nodeId":"linkedin-banner-safe-p0-n4","kind":"text","label":"Positioning","hint":"Two-line statement of the value you deliver"},{"nodeId":"linkedin-banner-safe-p0-n5-label","kind":"text","label":"Proof 1","hint":"Credential or past employer"},{"nodeId":"linkedin-banner-safe-p0-n6-label","kind":"text","label":"Proof 2","hint":"Certification or award"},{"nodeId":"linkedin-banner-safe-p0-n7-label","kind":"text","label":"Proof 3","hint":"Talk, community or metric"}],"attributions":[],"version":1,"createdAt":"2026-07-04T00:00:00.000Z","updatedAt":"2026-07-04T00:00:00.000Z","designFileKey":"seed:linkedin-banner-safe"},"file":{"id":"tpl-linkedin-banner-safe","title":"LinkedIn Banner (Safe Zones)","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"linkedin-banner-safe-page-0","name":"Banner","width":1584,"height":396,"background":{"type":"solid","color":{"srgb":{"r":0.043137254901960784,"g":0.07058823529411765,"b":0.12549019607843137,"a":1}}},"children":[{"id":"linkedin-banner-safe-p0-n0","transform":{"x":1150,"y":-260,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":560,"height":560},"opacity":0.1,"blendMode":"normal","type":"shape","shape":"ellipse","fills":[{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}}]},{"id":"linkedin-banner-safe-p0-n1","transform":{"x":-180,"y":-220,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":480,"height":480},"opacity":0.08,"blendMode":"normal","type":"shape","shape":"ellipse","fills":[{"type":"solid","color":{"srgb":{"r":0.5450980392156862,"g":0.3607843137254902,"b":0.9647058823529412,"a":1}}}]},{"id":"linkedin-banner-safe-p0-n2","transform":{"x":1576,"y":0,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":8,"height":396},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"gradient","gradient":"linear","angle":90,"stops":[{"position":0,"color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}},{"position":1,"color":{"srgb":{"r":0.5450980392156862,"g":0.3607843137254902,"b":0.9647058823529412,"a":1}}}]}]},{"id":"linkedin-banner-safe-p0-n3","transform":{"x":680,"y":84,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":520,"height":30},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":520,"height":30,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Daniel Okafor","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":22,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.13333333333333333,"g":0.8274509803921568,"b":0.9333333333333333,"a":1}}},"letterSpacing":4,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]},{"id":"linkedin-banner-safe-p0-n4","transform":{"x":680,"y":128,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":840,"height":118},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":840,"height":118,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"I build data platforms that turn","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":46,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.8862745098039215,"g":0.9098039215686274,"b":0.9411764705882353,"a":1}}},"lineHeight":{"mode":"multiple","value":1.12}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"billions of events into decisions.","style":{"fontFamily":"Manrope","fontStyle":"Regular","fontSize":46,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.8862745098039215,"g":0.9098039215686274,"b":0.9411764705882353,"a":1}}},"lineHeight":{"mode":"multiple","value":1.12}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"linkedin-banner-safe-p0-n5-bg","transform":{"x":680,"y":278,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":180,"height":52},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.11764705882352941,"g":0.1607843137254902,"b":0.23137254901960785,"a":1}}}],"cornerRadius":{"topLeft":26,"topRight":26,"bottomRight":26,"bottomLeft":26}},{"id":"linkedin-banner-safe-p0-n5-label","transform":{"x":680,"y":278,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":180,"height":52},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":180,"height":52,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"EX-STRIPE","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":17,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":0.796078431372549,"g":0.8352941176470589,"b":0.8823529411764706,"a":1}}},"letterSpacing":2}}],"style":{"align":"center","direction":"auto"}}]},{"id":"linkedin-banner-safe-p0-n6-bg","transform":{"x":880,"y":278,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":250,"height":52},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.11764705882352941,"g":0.1607843137254902,"b":0.23137254901960785,"a":1}}}],"cornerRadius":{"topLeft":26,"topRight":26,"bottomRight":26,"bottomLeft":26}},{"id":"linkedin-banner-safe-p0-n6-label","transform":{"x":880,"y":278,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":250,"height":52},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":250,"height":52,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"AWS CERTIFIED","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":17,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":0.796078431372549,"g":0.8352941176470589,"b":0.8823529411764706,"a":1}}},"letterSpacing":2}}],"style":{"align":"center","direction":"auto"}}]},{"id":"linkedin-banner-safe-p0-n7-bg","transform":{"x":1150,"y":278,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":280,"height":52},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.11764705882352941,"g":0.1607843137254902,"b":0.23137254901960785,"a":1}}}],"cornerRadius":{"topLeft":26,"topRight":26,"bottomRight":26,"bottomLeft":26}},{"id":"linkedin-banner-safe-p0-n7-label","transform":{"x":1150,"y":278,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":280,"height":52},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":280,"height":52,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"KUBECON SPEAKER","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":17,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":0.796078431372549,"g":0.8352941176470589,"b":0.8823529411764706,"a":1}}},"letterSpacing":2}}],"style":{"align":"center","direction":"auto"}}]}]}]}},
+ {"template":{"id":"music-poster","title":"Music Night Poster","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["marketing","print"],"tags":["poster","music","bold"],"style":{"palette":["#18181b","#be185d","#7c3aed","#f9a8d4","#ffffff","#d4d4d8"],"typography":[{"role":"heading","family":"Montserrat","weight":900},{"role":"body","family":"Inter","weight":500}],"styleTags":["bold","modern"]},"format":{"width":1080,"height":1528,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"music-poster-p0-n2","kind":"text","label":"Artist name","hint":"One or two short display lines"},{"nodeId":"music-poster-p0-n3","kind":"text","label":"Support act","hint":"e.g. with special guest ..."},{"nodeId":"music-poster-p0-n4","kind":"text","label":"Date and time","hint":"e.g. Sat · Dec 6 · 8PM"},{"nodeId":"music-poster-p0-n5","kind":"text","label":"Venue and price","hint":"Venue · age limit · ticket price"},{"nodeId":"music-poster-p0-n6","kind":"text","label":"Ticket link","hint":"Where to buy tickets"}],"attributions":[],"version":1,"createdAt":"2026-07-04T00:00:00.000Z","updatedAt":"2026-07-04T00:00:00.000Z","designFileKey":"seed:music-poster"},"file":{"id":"tpl-music-poster","title":"Music Night Poster","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"music-poster-page-0","name":"Poster","width":1080,"height":1528,"background":{"type":"solid","color":{"srgb":{"r":0.09411764705882353,"g":0.09411764705882353,"b":0.10588235294117647,"a":1}}},"children":[{"id":"music-poster-p0-n0","transform":{"x":0,"y":940,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":1080,"height":588},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"gradient","gradient":"linear","angle":120,"stops":[{"position":0,"color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}},{"position":1,"color":{"srgb":{"r":0.48627450980392156,"g":0.22745098039215686,"b":0.9294117647058824,"a":1}}}]}]},{"id":"music-poster-p0-n1","transform":{"x":90,"y":170,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":700,"height":40},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":700,"height":40,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Live music","style":{"fontFamily":"Montserrat","fontStyle":"Regular","fontSize":30,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.9764705882352941,"g":0.6588235294117647,"b":0.8313725490196079,"a":1}}},"letterSpacing":8,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]},{"id":"music-poster-p0-n2","transform":{"x":90,"y":360,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":900,"height":395},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":900,"height":395,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Midnight","style":{"fontFamily":"Montserrat","fontStyle":"Regular","fontSize":175,"axes":{"wght":900},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"lineHeight":{"mode":"multiple","value":1.06}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"Echo","style":{"fontFamily":"Montserrat","fontStyle":"Regular","fontSize":175,"axes":{"wght":900},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"lineHeight":{"mode":"multiple","value":1.06}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"music-poster-p0-n3","transform":{"x":90,"y":810,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":900,"height":40},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":900,"height":40,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"with special guest Neon Reverie","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":30,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8470588235294118,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"music-poster-p0-n4","transform":{"x":90,"y":1030,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":900,"height":53},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":900,"height":53,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Sat · Dec 6 · 8PM","style":{"fontFamily":"Montserrat","fontStyle":"Regular","fontSize":40,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"music-poster-p0-n5","transform":{"x":90,"y":1128,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":900,"height":40},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":900,"height":40,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"The Basement  ·  18+  ·  $25","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":30,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"music-poster-p0-n6","transform":{"x":90,"y":1402,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":900,"height":36},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":900,"height":36,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Tickets at midnightecho.live","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":26,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"letterSpacing":2,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]}]}]}},
++{"template":{"id":"photo-collage-13x18-feature","title":"Photo Collage 13x18, 5 Photos","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","personal"],"tags":["photo","collage","photo print","13x18","feature","portrait"],"style":{"palette":["#faf6ef","#dccdb8","#cfd8cc","#e5cfc4","#c9d3da","#e3d8be"],"typography":[],"styleTags":["warm","clean"]},"format":{"width":491,"height":680,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"photo-collage-13x18-feature-p0-n0","kind":"image","label":"Photo 1","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-feature-p0-n1","kind":"image","label":"Photo 2","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-feature-p0-n2","kind":"image","label":"Photo 3","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-feature-p0-n3","kind":"image","label":"Photo 4","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-feature-p0-n4","kind":"image","label":"Photo 5","hint":"Drop a photo into the frame"}],"attributions":[],"version":1,"createdAt":"2026-12-26T00:00:00.000Z","updatedAt":"2026-12-26T00:00:00.000Z","designFileKey":"seed:photo-collage-13x18-feature"},"file":{"id":"tpl-photo-collage-13x18-feature","title":"Photo Collage 13x18, 5 Photos","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"photo-collage-13x18-feature-page-0","name":"Collage","width":491,"height":680,"background":{"type":"solid","color":{"srgb":{"r":0.9803921568627451,"g":0.9647058823529412,"b":0.9372549019607843,"a":1}}},"children":[{"id":"photo-collage-13x18-feature-p0-n0","name":"Photo 1","transform":{"x":23,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":445,"height":247},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8627450980392157,"g":0.803921568627451,"b":0.7215686274509804,"a":1}}}]},{"id":"photo-collage-13x18-feature-p0-n1","name":"Photo 2","transform":{"x":23,"y":281,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":183},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8117647058823529,"g":0.8470588235294118,"b":0.8,"a":1}}}]},{"id":"photo-collage-13x18-feature-p0-n2","name":"Photo 3","transform":{"x":251,"y":281,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":183},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8980392156862745,"g":0.8117647058823529,"b":0.7686274509803922,"a":1}}}]},{"id":"photo-collage-13x18-feature-p0-n3","name":"Photo 4","transform":{"x":23,"y":475,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":182},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.788235294117647,"g":0.8274509803921568,"b":0.8549019607843137,"a":1}}}]},{"id":"photo-collage-13x18-feature-p0-n4","name":"Photo 5","transform":{"x":251,"y":475,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":182},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8901960784313725,"g":0.8470588235294118,"b":0.7450980392156863,"a":1}}}]}]}]}},
++{"template":{"id":"photo-collage-13x18-grid","title":"Photo Collage 13x18, 4 Photos","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","personal"],"tags":["photo","collage","photo print","13x18","grid","portrait"],"style":{"palette":["#ffffff","#e8d5cc","#d9dfd3","#d3dce4","#eadfc8"],"typography":[],"styleTags":["minimal","clean"]},"format":{"width":491,"height":680,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"photo-collage-13x18-grid-p0-n0","kind":"image","label":"Photo 1","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-grid-p0-n1","kind":"image","label":"Photo 2","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-grid-p0-n2","kind":"image","label":"Photo 3","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-13x18-grid-p0-n3","kind":"image","label":"Photo 4","hint":"Drop a photo into the frame"}],"attributions":[],"version":1,"createdAt":"2026-12-26T00:00:00.000Z","updatedAt":"2026-12-26T00:00:00.000Z","designFileKey":"seed:photo-collage-13x18-grid"},"file":{"id":"tpl-photo-collage-13x18-grid","title":"Photo Collage 13x18, 4 Photos","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"photo-collage-13x18-grid-page-0","name":"Collage","width":491,"height":680,"background":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"children":[{"id":"photo-collage-13x18-grid-p0-n0","name":"Photo 1","transform":{"x":23,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":312},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9098039215686274,"g":0.8352941176470589,"b":0.8,"a":1}}}]},{"id":"photo-collage-13x18-grid-p0-n1","name":"Photo 2","transform":{"x":251,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":312},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8509803921568627,"g":0.8745098039215686,"b":0.8274509803921568,"a":1}}}]},{"id":"photo-collage-13x18-grid-p0-n2","name":"Photo 3","transform":{"x":23,"y":346,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":311},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8274509803921568,"g":0.8627450980392157,"b":0.8941176470588236,"a":1}}}]},{"id":"photo-collage-13x18-grid-p0-n3","name":"Photo 4","transform":{"x":251,"y":346,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":217,"height":311},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9176470588235294,"g":0.8745098039215686,"b":0.7843137254901961,"a":1}}}]}]}]}},
++{"template":{"id":"photo-collage-15x10-trio","title":"Photo Collage 15x10, 3 Photos","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","personal"],"tags":["photo","collage","photo print","15x10","10x15","landscape"],"style":{"palette":["#ffffff","#d5ded6","#e6dccb","#c9d6dc"],"typography":[],"styleTags":["minimal","clean"]},"format":{"width":567,"height":378,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"photo-collage-15x10-trio-p0-n0","kind":"image","label":"Photo 1","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-15x10-trio-p0-n1","kind":"image","label":"Photo 2","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-15x10-trio-p0-n2","kind":"image","label":"Photo 3","hint":"Drop a photo into the frame"}],"attributions":[],"version":1,"createdAt":"2026-12-26T00:00:00.000Z","updatedAt":"2026-12-26T00:00:00.000Z","designFileKey":"seed:photo-collage-15x10-trio"},"file":{"id":"tpl-photo-collage-15x10-trio","title":"Photo Collage 15x10, 3 Photos","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"photo-collage-15x10-trio-page-0","name":"Collage","width":567,"height":378,"background":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"children":[{"id":"photo-collage-15x10-trio-p0-n0","name":"Photo 1","transform":{"x":23,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":344,"height":332},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8352941176470589,"g":0.8705882352941177,"b":0.8392156862745098,"a":1}}}]},{"id":"photo-collage-15x10-trio-p0-n1","name":"Photo 2","transform":{"x":378,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":166,"height":161},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9019607843137255,"g":0.8627450980392157,"b":0.796078431372549,"a":1}}}]},{"id":"photo-collage-15x10-trio-p0-n2","name":"Photo 3","transform":{"x":378,"y":195,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":166,"height":160},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.788235294117647,"g":0.8392156862745098,"b":0.8627450980392157,"a":1}}}]}]}]}},
++{"template":{"id":"photo-collage-20x15-grid","title":"Photo Collage 20x15, 6 Photos","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","personal"],"tags":["photo","collage","photo print","20x15","15x20","grid","landscape"],"style":{"palette":["#ffffff","#d3dce4","#e8d5cc","#d9dfd3","#eadfc8","#d6d3e0"],"typography":[],"styleTags":["minimal","clean"]},"format":{"width":756,"height":567,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"photo-collage-20x15-grid-p0-n0","kind":"image","label":"Photo 1","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-grid-p0-n1","kind":"image","label":"Photo 2","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-grid-p0-n2","kind":"image","label":"Photo 3","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-grid-p0-n3","kind":"image","label":"Photo 4","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-grid-p0-n4","kind":"image","label":"Photo 5","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-grid-p0-n5","kind":"image","label":"Photo 6","hint":"Drop a photo into the frame"}],"attributions":[],"version":1,"createdAt":"2026-12-26T00:00:00.000Z","updatedAt":"2026-12-26T00:00:00.000Z","designFileKey":"seed:photo-collage-20x15-grid"},"file":{"id":"tpl-photo-collage-20x15-grid","title":"Photo Collage 20x15, 6 Photos","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"photo-collage-20x15-grid-page-0","name":"Collage","width":756,"height":567,"background":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"children":[{"id":"photo-collage-20x15-grid-p0-n0","name":"Photo 1","transform":{"x":23,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":255},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8274509803921568,"g":0.8627450980392157,"b":0.8941176470588236,"a":1}}}]},{"id":"photo-collage-20x15-grid-p0-n1","name":"Photo 2","transform":{"x":263,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":230,"height":255},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9098039215686274,"g":0.8352941176470589,"b":0.8,"a":1}}}]},{"id":"photo-collage-20x15-grid-p0-n2","name":"Photo 3","transform":{"x":504,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":255},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8509803921568627,"g":0.8745098039215686,"b":0.8274509803921568,"a":1}}}]},{"id":"photo-collage-20x15-grid-p0-n3","name":"Photo 4","transform":{"x":23,"y":289,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":255},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9176470588235294,"g":0.8745098039215686,"b":0.7843137254901961,"a":1}}}]},{"id":"photo-collage-20x15-grid-p0-n4","name":"Photo 5","transform":{"x":263,"y":289,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":230,"height":255},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8392156862745098,"g":0.8274509803921568,"b":0.8784313725490196,"a":1}}}]},{"id":"photo-collage-20x15-grid-p0-n5","name":"Photo 6","transform":{"x":504,"y":289,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":255},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8117647058823529,"g":0.8705882352941177,"b":0.8627450980392157,"a":1}}}]}]}]}},
++{"template":{"id":"photo-collage-20x15-story","title":"Photo Collage 20x15, 4 Photos","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","personal"],"tags":["photo","collage","photo print","20x15","15x20","landscape"],"style":{"palette":["#faf6ef","#c8d3d0","#e4d3bf","#d8cbd0","#d3d9c4"],"typography":[],"styleTags":["warm","clean"]},"format":{"width":756,"height":567,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"photo-collage-20x15-story-p0-n0","kind":"image","label":"Photo 1","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-story-p0-n1","kind":"image","label":"Photo 2","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-story-p0-n2","kind":"image","label":"Photo 3","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x15-story-p0-n3","kind":"image","label":"Photo 4","hint":"Drop a photo into the frame"}],"attributions":[],"version":1,"createdAt":"2026-12-26T00:00:00.000Z","updatedAt":"2026-12-26T00:00:00.000Z","designFileKey":"seed:photo-collage-20x15-story"},"file":{"id":"tpl-photo-collage-20x15-story","title":"Photo Collage 20x15, 4 Photos","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"photo-collage-20x15-story-page-0","name":"Collage","width":756,"height":567,"background":{"type":"solid","color":{"srgb":{"r":0.9803921568627451,"g":0.9647058823529412,"b":0.9372549019607843,"a":1}}},"children":[{"id":"photo-collage-20x15-story-p0-n0","name":"Photo 1","transform":{"x":23,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":470,"height":521},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.7843137254901961,"g":0.8274509803921568,"b":0.8156862745098039,"a":1}}}]},{"id":"photo-collage-20x15-story-p0-n1","name":"Photo 2","transform":{"x":504,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":166},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8941176470588236,"g":0.8274509803921568,"b":0.7490196078431373,"a":1}}}]},{"id":"photo-collage-20x15-story-p0-n2","name":"Photo 3","transform":{"x":504,"y":200,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":167},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8470588235294118,"g":0.796078431372549,"b":0.8156862745098039,"a":1}}}]},{"id":"photo-collage-20x15-story-p0-n3","name":"Photo 4","transform":{"x":504,"y":378,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":166},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8274509803921568,"g":0.8509803921568627,"b":0.7686274509803922,"a":1}}}]}]}]}},
++{"template":{"id":"photo-collage-20x30-memories","title":"Photo Collage 20x30, 9 Photos","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","personal"],"tags":["photo","collage","photo print","20x30","30x20","poster","memories","portrait"],"style":{"palette":["#faf6ef","#dccdb8","#c9d3da","#cfd8cc","#e5cfc4","#c8d3d0"],"typography":[{"role":"heading","family":"Playfair Display","weight":600},{"role":"body","family":"Inter","weight":400}],"styleTags":["warm","elegant"]},"format":{"width":756,"height":1134,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"photo-collage-20x30-memories-p0-n0","kind":"image","label":"Photo 1","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n1","kind":"image","label":"Photo 2","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n2","kind":"image","label":"Photo 3","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n3","kind":"image","label":"Photo 4","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n4","kind":"image","label":"Photo 5","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n5","kind":"image","label":"Photo 6","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n6","kind":"image","label":"Photo 7","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n7","kind":"image","label":"Photo 8","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n8","kind":"image","label":"Photo 9","hint":"Drop a photo into the frame"},{"nodeId":"photo-collage-20x30-memories-p0-n9","kind":"text","label":"Title","hint":"A trip, a year, a name"},{"nodeId":"photo-collage-20x30-memories-p0-n10","kind":"text","label":"Date line","hint":"When or where the photos were taken"}],"attributions":[],"version":1,"createdAt":"2026-12-26T00:00:00.000Z","updatedAt":"2026-12-26T00:00:00.000Z","designFileKey":"seed:photo-collage-20x30-memories"},"file":{"id":"tpl-photo-collage-20x30-memories","title":"Photo Collage 20x30, 9 Photos","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"photo-collage-20x30-memories-page-0","name":"Collage","width":756,"height":1134,"background":{"type":"solid","color":{"srgb":{"r":0.9803921568627451,"g":0.9647058823529412,"b":0.9372549019607843,"a":1}}},"children":[{"id":"photo-collage-20x30-memories-p0-n0","name":"Photo 1","transform":{"x":23,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8627450980392157,"g":0.803921568627451,"b":0.7215686274509804,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n1","name":"Photo 2","transform":{"x":263,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":230,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.788235294117647,"g":0.8274509803921568,"b":0.8549019607843137,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n2","name":"Photo 3","transform":{"x":504,"y":23,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8117647058823529,"g":0.8470588235294118,"b":0.8,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n3","name":"Photo 4","transform":{"x":23,"y":263,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":230},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8980392156862745,"g":0.8117647058823529,"b":0.7686274509803922,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n4","name":"Photo 5","transform":{"x":263,"y":263,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":470,"height":470},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.7843137254901961,"g":0.8274509803921568,"b":0.8156862745098039,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n5","name":"Photo 6","transform":{"x":23,"y":504,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8901960784313725,"g":0.8470588235294118,"b":0.7450980392156863,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n6","name":"Photo 7","transform":{"x":23,"y":744,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8470588235294118,"g":0.796078431372549,"b":0.8156862745098039,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n7","name":"Photo 8","transform":{"x":263,"y":744,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":230,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8274509803921568,"g":0.8509803921568627,"b":0.7686274509803922,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n8","name":"Photo 9","transform":{"x":504,"y":744,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":229,"height":229},"opacity":1,"blendMode":"normal","type":"frame","clip":true,"children":[],"maskShape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8941176470588236,"g":0.8274509803921568,"b":0.7490196078431373,"a":1}}}]},{"id":"photo-collage-20x30-memories-p0-n9","transform":{"x":23,"y":998,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":710,"height":66},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":710,"height":66,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"Our summer","style":{"fontFamily":"Playfair Display","fontStyle":"Regular","fontSize":48,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":0.23137254901960785,"g":0.2,"b":0.16862745098039217,"a":1}}},"lineHeight":{"mode":"multiple","value":1.2}}}],"style":{"align":"center","direction":"auto"}}]},{"id":"photo-collage-20x30-memories-p0-n10","transform":{"x":23,"y":1068,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":710,"height":28},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":710,"height":28,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"June to August 2026","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":18,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.43529411764705883,"g":0.39215686274509803,"b":0.34509803921568627,"a":1}}},"lineHeight":{"mode":"multiple","value":1.3}}}],"style":{"align":"center","direction":"auto"}}]}]}]}},
+ {"template":{"id":"pinterest-pin","title":"Pinterest Pin","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["social","marketing"],"tags":["pin","pinterest","blog"],"style":{"palette":["#fdf2f8","#be185d","#9d174d","#fbcfe8","#ffffff","#831843"],"typography":[{"role":"heading","family":"Poppins","weight":800},{"role":"body","family":"Inter","weight":400}],"styleTags":["editorial","warm"]},"format":{"width":1000,"height":1500,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"pinterest-pin-p0-n2","kind":"text","label":"Title","hint":"Big pin title, two short lines"},{"nodeId":"pinterest-pin-p0-n3","kind":"text","label":"Subtitle","hint":"One-line hook, e.g. 12 ideas to warm up any room"},{"nodeId":"pinterest-pin-p0-n5","kind":"text","label":"Blurb","hint":"2-3 short lines describing the post"},{"nodeId":"pinterest-pin-p0-n14","kind":"text","label":"Website","hint":"Your blog domain"}],"attributions":[],"version":1,"createdAt":"2026-07-04T00:00:00.000Z","updatedAt":"2026-07-04T00:00:00.000Z","designFileKey":"seed:pinterest-pin"},"file":{"id":"tpl-pinterest-pin","title":"Pinterest Pin","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"pinterest-pin-page-0","name":"Pin","width":1000,"height":1500,"background":{"type":"solid","color":{"srgb":{"r":0.9921568627450981,"g":0.9490196078431372,"b":0.9725490196078431,"a":1}}},"children":[{"id":"pinterest-pin-p0-n0","transform":{"x":0,"y":0,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":1000,"height":520},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"gradient","gradient":"linear","angle":140,"stops":[{"position":0,"color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}},{"position":1,"color":{"srgb":{"r":0.615686274509804,"g":0.09019607843137255,"b":0.30196078431372547,"a":1}}}]}]},{"id":"pinterest-pin-p0-n1","transform":{"x":90,"y":120,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":820,"height":40},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":820,"height":40,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"The guide to","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":30,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":0.984313725490196,"g":0.8117647058823529,"b":0.9098039215686274,"a":1}}},"letterSpacing":4,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n2","transform":{"x":90,"y":190,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":820,"height":220},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":820,"height":220,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Cozy fall","style":{"fontFamily":"Poppins","fontStyle":"Regular","fontSize":96,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"lineHeight":{"mode":"multiple","value":1.08}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"interiors","style":{"fontFamily":"Poppins","fontStyle":"Regular","fontSize":96,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":1,"b":1,"a":1}}},"lineHeight":{"mode":"multiple","value":1.08}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n3","transform":{"x":90,"y":604,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":820,"height":60},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":820,"height":60,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"12 ideas to warm up any room","style":{"fontFamily":"Poppins","fontStyle":"Regular","fontSize":44,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}},"lineHeight":{"mode":"multiple","value":1.2}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n4","transform":{"x":90,"y":700,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":100,"height":8},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}}],"cornerRadius":{"topLeft":4,"topRight":4,"bottomRight":4,"bottomLeft":4}},{"id":"pinterest-pin-p0-n5","transform":{"x":90,"y":744,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":820,"height":130},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":820,"height":130,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"From texture and tone to the","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":30,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"perfect amber glow, here is how","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":30,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"to make the season feel like home.","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":30,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}},"lineHeight":{"mode":"multiple","value":1.35}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n6","transform":{"x":90,"y":956,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":820,"height":340},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.984313725490196,"g":0.8117647058823529,"b":0.9098039215686274,"a":1}}}],"cornerRadius":{"topLeft":24,"topRight":24,"bottomRight":24,"bottomLeft":24}},{"id":"pinterest-pin-p0-n7","transform":{"x":140,"y":1004,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":600,"height":32},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":600,"height":32,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Inside the guide","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":24,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":0.615686274509804,"g":0.09019607843137255,"b":0.30196078431372547,"a":1}}},"letterSpacing":3,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n8","transform":{"x":140,"y":1068,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":44,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":44,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"01","style":{"fontFamily":"Poppins","fontStyle":"Regular","fontSize":28,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n9","transform":{"x":210,"y":1068,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":650,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":650,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Layer lamps for a golden-hour glow","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":28,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n10","transform":{"x":140,"y":1138,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":44,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":44,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"02","style":{"fontFamily":"Poppins","fontStyle":"Regular","fontSize":28,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n11","transform":{"x":210,"y":1138,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":650,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":650,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Textures that make a room feel warm","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":28,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n12","transform":{"x":140,"y":1208,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":44,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":44,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"03","style":{"fontFamily":"Poppins","fontStyle":"Regular","fontSize":28,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n13","transform":{"x":210,"y":1208,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":650,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":650,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"A 15-minute seasonal styling reset","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":28,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":0.5137254901960784,"g":0.09411764705882353,"b":0.2627450980392157,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"pinterest-pin-p0-n14","transform":{"x":90,"y":1380,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":820,"height":38},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":820,"height":38,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"willowandpine.blog","style":{"fontFamily":"Inter","fontStyle":"Regular","fontSize":28,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":0.7450980392156863,"g":0.09411764705882353,"b":0.36470588235294116,"a":1}}},"letterSpacing":2}}],"style":{"align":"left","direction":"auto"}}]}]}]}},
+ {"template":{"id":"poster-concert-type","title":"Typographic Concert Poster","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","events"],"tags":["poster","concert","music","typographic"],"style":{"palette":["#111111","#f2ede4","#ff4d00","#b8b1a4"],"typography":[{"role":"heading","family":"Anton","weight":400},{"role":"body","family":"DM Sans","weight":600}],"styleTags":["bold"]},"format":{"width":1080,"height":1528,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"poster-concert-type-p0-n2","kind":"text","label":"Artist line 1","hint":"First word of the artist name"},{"nodeId":"poster-concert-type-p0-n3","kind":"text","label":"Artist line 2","hint":"Second word of the artist name"},{"nodeId":"poster-concert-type-p0-n4","kind":"text","label":"Tour line","hint":"Tour name and year"},{"nodeId":"poster-concert-type-p0-n8","kind":"text","label":"Date and venue","hint":"Date, doors time, venue, city"},{"nodeId":"poster-concert-type-p0-n10","kind":"text","label":"Ticket price","hint":"Ticket price line"}],"attributions":[],"version":1,"createdAt":"2026-07-04T00:00:00.000Z","updatedAt":"2026-07-04T00:00:00.000Z","designFileKey":"seed:poster-concert-type"},"file":{"id":"tpl-poster-concert-type","title":"Typographic Concert Poster","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"poster-concert-type-page-0","name":"Poster","width":1080,"height":1528,"background":{"type":"solid","color":{"srgb":{"r":0.06666666666666667,"g":0.06666666666666667,"b":0.06666666666666667,"a":1}}},"children":[{"id":"poster-concert-type-p0-n0","transform":{"x":44,"y":44,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":992,"height":3},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}}]},{"id":"poster-concert-type-p0-n1","transform":{"x":140,"y":150,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":800,"height":32},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":800,"height":32,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Gravity Records presents","style":{"fontFamily":"DM Sans","fontStyle":"Regular","fontSize":22,"axes":{"wght":600},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":0.30196078431372547,"b":0,"a":1}}},"letterSpacing":6,"case":"upper"}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n2","transform":{"x":90,"y":250,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":900,"height":212},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":900,"height":212,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Midnight","style":{"fontFamily":"Anton","fontStyle":"Regular","fontSize":200,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}},"case":"upper","lineHeight":{"mode":"multiple","value":1}}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n3","transform":{"x":60,"y":470,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":960,"height":318},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":960,"height":318,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Parade","style":{"fontFamily":"Anton","fontStyle":"Regular","fontSize":230,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":1,"g":0.30196078431372547,"b":0,"a":1}}},"case":"upper","lineHeight":{"mode":"multiple","value":1}}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n4","transform":{"x":140,"y":800,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":800,"height":46},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":800,"height":46,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"The Afterglow Tour 2026","style":{"fontFamily":"DM Sans","fontStyle":"Regular","fontSize":32,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}},"letterSpacing":8,"case":"upper"}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n5","transform":{"x":140,"y":866,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":800,"height":34},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":800,"height":34,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"With Nova State + The Velveteens","style":{"fontFamily":"DM Sans","fontStyle":"Regular","fontSize":22,"axes":{"wght":500},"fill":{"type":"solid","color":{"srgb":{"r":0.7215686274509804,"g":0.6941176470588235,"b":0.6431372549019608,"a":1}}},"letterSpacing":2,"case":"upper"}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n6","transform":{"x":540,"y":1010,"scaleX":1,"scaleY":1,"rotation":45},"size":{"width":26,"height":26},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":1,"g":0.30196078431372547,"b":0,"a":1}}}]},{"id":"poster-concert-type-p0-n7","transform":{"x":44,"y":1180,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":992,"height":76},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":1,"g":0.30196078431372547,"b":0,"a":1}}}]},{"id":"poster-concert-type-p0-n8","transform":{"x":44,"y":1180,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":992,"height":76},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":992,"height":76,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"Sat Aug 22 · Doors 8PM · The Fonda Theatre, LA","style":{"fontFamily":"DM Sans","fontStyle":"Regular","fontSize":26,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.06666666666666667,"g":0.06666666666666667,"b":0.06666666666666667,"a":1}}},"letterSpacing":2,"case":"upper"}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n9","transform":{"x":340,"y":1310,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":400,"height":64},"opacity":0.15,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}}],"cornerRadius":{"topLeft":32,"topRight":32,"bottomRight":32,"bottomLeft":32}},{"id":"poster-concert-type-p0-n10","transform":{"x":340,"y":1310,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":400,"height":64},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":400,"height":64,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"Tickets from $45","style":{"fontFamily":"DM Sans","fontStyle":"Regular","fontSize":24,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}},"letterSpacing":3,"case":"upper"}}],"style":{"align":"center","direction":"auto"}}]},{"id":"poster-concert-type-p0-n11","transform":{"x":44,"y":1481,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":992,"height":3},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}}]},{"id":"poster-concert-type-p0-n12","transform":{"x":44,"y":44,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":3,"height":1440},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}}]},{"id":"poster-concert-type-p0-n13","transform":{"x":1033,"y":44,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":3,"height":1440},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.9490196078431372,"g":0.9294117647058824,"b":0.8941176470588236,"a":1}}}]}]}]}},
+ {"template":{"id":"poster-workshop-grid","title":"Swiss Grid Workshop Poster","ownerId":"hycanvas","workspaceId":null,"visibility":"public","categories":["print","education"],"tags":["poster","workshop","grid","swiss"],"style":{"palette":["#fafafa","#dc2626","#171717","#737373","#d4d4d4","#404040"],"typography":[{"role":"heading","family":"Figtree","weight":800},{"role":"label","family":"Space Mono","weight":400}],"styleTags":["minimal","modern"]},"format":{"width":1080,"height":1528,"unit":"px"},"pageCount":1,"previewUrls":[],"fillableFields":[{"nodeId":"poster-workshop-grid-p0-n4","kind":"text","label":"Title","hint":"Workshop title, three stacked lines"},{"nodeId":"poster-workshop-grid-p0-n6","kind":"text","label":"Date and venue","hint":"Date, hours, venue and city"},{"nodeId":"poster-workshop-grid-p0-n11","kind":"text","label":"Session 1 topic","hint":"First session title"},{"nodeId":"poster-workshop-grid-p0-n15","kind":"text","label":"Session 2 topic","hint":"Second session title"},{"nodeId":"poster-workshop-grid-p0-n19","kind":"text","label":"Session 3 topic","hint":"Third session title"},{"nodeId":"poster-workshop-grid-p0-n23","kind":"text","label":"Registration URL","hint":"Where people sign up"}],"attributions":[],"version":1,"createdAt":"2026-07-04T00:00:00.000Z","updatedAt":"2026-07-04T00:00:00.000Z","designFileKey":"seed:poster-workshop-grid"},"file":{"id":"tpl-poster-workshop-grid","title":"Swiss Grid Workshop Poster","schemaVersion":10,"format":"hycanvas.design","unit":"px","dpi":96,"fonts":[],"assets":[],"meta":{},"pages":[{"id":"poster-workshop-grid-page-0","name":"Poster","width":1080,"height":1528,"background":{"type":"solid","color":{"srgb":{"r":0.9803921568627451,"g":0.9803921568627451,"b":0.9803921568627451,"a":1}}},"children":[{"id":"poster-workshop-grid-p0-n0","transform":{"x":88,"y":93,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":14,"height":14},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8627450980392157,"g":0.14901960784313725,"b":0.14901960784313725,"a":1}}}]},{"id":"poster-workshop-grid-p0-n1","transform":{"x":118,"y":88,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":480,"height":26},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":480,"height":26,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"HyCanvas Design School","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":19,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"letterSpacing":3,"case":"upper"}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n2","transform":{"x":512,"y":88,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":480,"height":26},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":480,"height":26,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Workshop No. 07","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.45098039215686275,"g":0.45098039215686275,"b":0.45098039215686275,"a":1}}},"letterSpacing":3,"case":"upper"}}],"style":{"align":"right","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n3","transform":{"x":88,"y":142,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":904,"height":2},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8313725490196079,"a":1}}}]},{"id":"poster-workshop-grid-p0-n4","transform":{"x":84,"y":196,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":908,"height":412},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":908,"height":412,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Grids,","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":124,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"lineHeight":{"mode":"multiple","value":1.05}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"systems &","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":124,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"lineHeight":{"mode":"multiple","value":1.05}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"structure.","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":124,"axes":{"wght":800},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"lineHeight":{"mode":"multiple","value":1.05}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n5","transform":{"x":88,"y":668,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":432,"height":140},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":432,"height":140,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"A one-day working session on","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":23,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.25098039215686274,"g":0.25098039215686274,"b":0.25098039215686274,"a":1}}},"lineHeight":{"mode":"multiple","value":1.4}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"layout systems, modular type","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":23,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.25098039215686274,"g":0.25098039215686274,"b":0.25098039215686274,"a":1}}},"lineHeight":{"mode":"multiple","value":1.4}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"scales and responsive structure","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":23,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.25098039215686274,"g":0.25098039215686274,"b":0.25098039215686274,"a":1}}},"lineHeight":{"mode":"multiple","value":1.4}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"for product and brand designers.","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":23,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.25098039215686274,"g":0.25098039215686274,"b":0.25098039215686274,"a":1}}},"lineHeight":{"mode":"multiple","value":1.4}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n6","transform":{"x":560,"y":668,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":432,"height":112},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":432,"height":112,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Sat Oct 17, 2026","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":21,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"lineHeight":{"mode":"multiple","value":1.6}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"09:30 to 17:00","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":21,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"lineHeight":{"mode":"multiple","value":1.6}}}],"style":{"align":"left","direction":"auto"}},{"runs":[{"text":"Foundry Hall, Berlin","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":21,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}},"lineHeight":{"mode":"multiple","value":1.6}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n7","transform":{"x":539,"y":668,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":2,"height":642},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8313725490196079,"a":1}}}]},{"id":"poster-workshop-grid-p0-n8","transform":{"x":88,"y":852,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":904,"height":2},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8313725490196079,"a":1}}}]},{"id":"poster-workshop-grid-p0-n9","transform":{"x":88,"y":894,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":120,"height":54},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":120,"height":54,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"01","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":42,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.8627450980392157,"g":0.14901960784313725,"b":0.14901960784313725,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n10","transform":{"x":240,"y":908,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":280,"height":28},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":280,"height":28,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"09:30 to 11:00","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":20,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.45098039215686275,"g":0.45098039215686275,"b":0.45098039215686275,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n11","transform":{"x":560,"y":898,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":432,"height":46},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":432,"height":46,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Anatomy of the grid","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":34,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n12","transform":{"x":88,"y":1004,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":904,"height":2},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8313725490196079,"a":1}}}]},{"id":"poster-workshop-grid-p0-n13","transform":{"x":88,"y":1046,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":120,"height":54},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":120,"height":54,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"02","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":42,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.8627450980392157,"g":0.14901960784313725,"b":0.14901960784313725,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n14","transform":{"x":240,"y":1060,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":280,"height":28},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":280,"height":28,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"11:30 to 13:00","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":20,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.45098039215686275,"g":0.45098039215686275,"b":0.45098039215686275,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n15","transform":{"x":560,"y":1050,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":432,"height":46},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":432,"height":46,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Type scales in practice","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":34,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n16","transform":{"x":88,"y":1156,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":904,"height":2},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8313725490196079,"a":1}}}]},{"id":"poster-workshop-grid-p0-n17","transform":{"x":88,"y":1198,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":120,"height":54},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":120,"height":54,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"03","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":42,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.8627450980392157,"g":0.14901960784313725,"b":0.14901960784313725,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n18","transform":{"x":240,"y":1212,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":280,"height":28},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":280,"height":28,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"14:00 to 16:30","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":20,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.45098039215686275,"g":0.45098039215686275,"b":0.45098039215686275,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n19","transform":{"x":560,"y":1202,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":432,"height":46},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":432,"height":46,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Breaking the grid well","style":{"fontFamily":"Figtree","fontStyle":"Regular","fontSize":34,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n20","transform":{"x":88,"y":1308,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":904,"height":2},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.8313725490196079,"g":0.8313725490196079,"b":0.8313725490196079,"a":1}}}]},{"id":"poster-workshop-grid-p0-n21","transform":{"x":88,"y":1338,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":904,"height":26},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":904,"height":26,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"top"},"content":[{"runs":[{"text":"Led by Mara Chen (Linear), Tomas Ruiz (Studio Norm), Ada Okafor (Figma)","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":18,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.45098039215686275,"g":0.45098039215686275,"b":0.45098039215686275,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n22","transform":{"x":0,"y":1428,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":1080,"height":100},"opacity":1,"blendMode":"normal","type":"shape","shape":"rect","fills":[{"type":"solid","color":{"srgb":{"r":0.09019607843137255,"g":0.09019607843137255,"b":0.09019607843137255,"a":1}}}]},{"id":"poster-workshop-grid-p0-n23","transform":{"x":88,"y":1428,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":600,"height":100},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":600,"height":100,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"hycanvas.school/grids","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":26,"axes":{"wght":700},"fill":{"type":"solid","color":{"srgb":{"r":0.9803921568627451,"g":0.9803921568627451,"b":0.9803921568627451,"a":1}}}}}],"style":{"align":"left","direction":"auto"}}]},{"id":"poster-workshop-grid-p0-n24","transform":{"x":492,"y":1428,"scaleX":1,"scaleY":1,"rotation":0},"size":{"width":500,"height":100},"opacity":1,"blendMode":"normal","type":"text","box":{"mode":"fixed","width":500,"height":100,"autoFit":{"enabled":false,"min":8,"max":512},"verticalAlign":"middle"},"content":[{"runs":[{"text":"Free entry · 40 seats","style":{"fontFamily":"Space Mono","fontStyle":"Regular","fontSize":19,"axes":{"wght":400},"fill":{"type":"solid","color":{"srgb":{"r":0.6392156862745098,"g":0.6392156862745098,"b":0.6392156862745098,"a":1}}}}}],"style":{"align":"right","direction":"auto"}}]}]}]}},
+diff --git a/docs/superpowers/specs/2026-12-26-photo-collage-templates-design.md b/docs/superpowers/specs/2026-12-26-photo-collage-templates-design.md
+new file mode 100644
+index 00000000..a48ba082
+--- /dev/null
++++ b/docs/superpowers/specs/2026-12-26-photo-collage-templates-design.md
+@@ -0,0 +1,34 @@
++# Photo collage templates
++
++Status: approved 2026-12-26.
++
++## Intent
++
++The built-in catalog has no photo collage. Add six at common photo print sizes, each holding several photos, so a print can be laid out without building a grid by hand.
++
++## Design
++
++| Spec id | Print size (cm) | Page (px, 96 dpi) | Photos | Layout |
++| --- | --- | --- | --- | --- |
++| `photo-collage-15x10-trio` | 15x10 | 567x378 | 3 | one large, two stacked beside it |
++| `photo-collage-13x18-grid` | 13x18 | 491x680 | 4 | even 2x2 grid |
++| `photo-collage-13x18-feature` | 13x18 | 491x680 | 5 | one wide on top, four below |
++| `photo-collage-20x15-story` | 20x15 | 756x567 | 4 | one large left, three stacked right |
++| `photo-collage-20x15-grid` | 20x15 | 756x567 | 6 | even 3x2 grid |
++| `photo-collage-20x30-memories` | 20x30 | 756x1134 | 9 | one double-size photo among eight, title and date line |
++
++- Photos are empty `photo` frames with a soft tint. Dropping an image on a frame fills it.
++- Outer margin 6 mm (23 px), so lab trimming does not cut a picture. Gaps 3 mm (11 px).
++- Only the 20x30 carries text.
++- Pages use the 96 dpi the template compiler stamps, so the Print dialog yields the physical size. PNG at 3x is 288 dpi.
++
++## Approaches
++
++- One template per layout (chosen): every layout is visible in the gallery and opens with nothing to delete.
++- One template per size with layouts as pages: fewer gallery entries, but only the first layout shows and spare pages must be removed.
++
++## Scope
++
++Six files in `scripts/templates/`, the regenerated `seed.json`, and the template counts in the docs. No schema, SQL, or runtime code changes.
++
++Not included: the standard PDF export maps px to pt, so its pages come out a third larger than the physical size. This affects every design and needs its own fix.
+diff --git a/scripts/templates/photo-collage-13x18-feature.json b/scripts/templates/photo-collage-13x18-feature.json
+new file mode 100644
+index 00000000..2c8bc74b
+--- /dev/null
++++ b/scripts/templates/photo-collage-13x18-feature.json
+@@ -0,0 +1,113 @@
++{
++ "id": "photo-collage-13x18-feature",
++ "title": "Photo Collage 13x18, 5 Photos",
++ "categories": [
++  "print",
++  "personal"
++ ],
++ "tags": [
++  "photo",
++  "collage",
++  "photo print",
++  "13x18",
++  "feature",
++  "portrait"
++ ],
++ "styleTags": [
++  "warm",
++  "clean"
++ ],
++ "size": [
++  491,
++  680
++ ],
++ "typography": [],
++ "pages": [
++  {
++   "name": "Collage",
++   "bg": "#FAF6EF",
++   "nodes": [
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 23,
++     "w": 445,
++     "h": 247,
++     "fill": "#DCCDB8",
++     "name": "Photo 1"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 281,
++     "w": 217,
++     "h": 183,
++     "fill": "#CFD8CC",
++     "name": "Photo 2"
++    },
++    {
++     "kind": "photo",
++     "x": 251,
++     "y": 281,
++     "w": 217,
++     "h": 183,
++     "fill": "#E5CFC4",
++     "name": "Photo 3"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 475,
++     "w": 217,
++     "h": 182,
++     "fill": "#C9D3DA",
++     "name": "Photo 4"
++    },
++    {
++     "kind": "photo",
++     "x": 251,
++     "y": 475,
++     "w": 217,
++     "h": 182,
++     "fill": "#E3D8BE",
++     "name": "Photo 5"
++    }
++   ]
++  }
++ ],
++ "fillable": [
++  {
++   "node": "p0-n0",
++   "kind": "image",
++   "label": "Photo 1",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n1",
++   "kind": "image",
++   "label": "Photo 2",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n2",
++   "kind": "image",
++   "label": "Photo 3",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n3",
++   "kind": "image",
++   "label": "Photo 4",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n4",
++   "kind": "image",
++   "label": "Photo 5",
++   "hint": "Drop a photo into the frame"
++  }
++ ],
++ "version": 1,
++ "created": "2026-12-26T00:00:00.000Z",
++ "updated": "2026-12-26T00:00:00.000Z"
++}
+diff --git a/scripts/templates/photo-collage-13x18-grid.json b/scripts/templates/photo-collage-13x18-grid.json
+new file mode 100644
+index 00000000..5aa7952c
+--- /dev/null
++++ b/scripts/templates/photo-collage-13x18-grid.json
+@@ -0,0 +1,98 @@
++{
++ "id": "photo-collage-13x18-grid",
++ "title": "Photo Collage 13x18, 4 Photos",
++ "categories": [
++  "print",
++  "personal"
++ ],
++ "tags": [
++  "photo",
++  "collage",
++  "photo print",
++  "13x18",
++  "grid",
++  "portrait"
++ ],
++ "styleTags": [
++  "minimal",
++  "clean"
++ ],
++ "size": [
++  491,
++  680
++ ],
++ "typography": [],
++ "pages": [
++  {
++   "name": "Collage",
++   "bg": "#FFFFFF",
++   "nodes": [
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 23,
++     "w": 217,
++     "h": 312,
++     "fill": "#E8D5CC",
++     "name": "Photo 1"
++    },
++    {
++     "kind": "photo",
++     "x": 251,
++     "y": 23,
++     "w": 217,
++     "h": 312,
++     "fill": "#D9DFD3",
++     "name": "Photo 2"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 346,
++     "w": 217,
++     "h": 311,
++     "fill": "#D3DCE4",
++     "name": "Photo 3"
++    },
++    {
++     "kind": "photo",
++     "x": 251,
++     "y": 346,
++     "w": 217,
++     "h": 311,
++     "fill": "#EADFC8",
++     "name": "Photo 4"
++    }
++   ]
++  }
++ ],
++ "fillable": [
++  {
++   "node": "p0-n0",
++   "kind": "image",
++   "label": "Photo 1",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n1",
++   "kind": "image",
++   "label": "Photo 2",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n2",
++   "kind": "image",
++   "label": "Photo 3",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n3",
++   "kind": "image",
++   "label": "Photo 4",
++   "hint": "Drop a photo into the frame"
++  }
++ ],
++ "version": 1,
++ "created": "2026-12-26T00:00:00.000Z",
++ "updated": "2026-12-26T00:00:00.000Z"
++}
+diff --git a/scripts/templates/photo-collage-15x10-trio.json b/scripts/templates/photo-collage-15x10-trio.json
+new file mode 100644
+index 00000000..9fa59fd4
+--- /dev/null
++++ b/scripts/templates/photo-collage-15x10-trio.json
+@@ -0,0 +1,83 @@
++{
++ "id": "photo-collage-15x10-trio",
++ "title": "Photo Collage 15x10, 3 Photos",
++ "categories": [
++  "print",
++  "personal"
++ ],
++ "tags": [
++  "photo",
++  "collage",
++  "photo print",
++  "15x10",
++  "10x15",
++  "landscape"
++ ],
++ "styleTags": [
++  "minimal",
++  "clean"
++ ],
++ "size": [
++  567,
++  378
++ ],
++ "typography": [],
++ "pages": [
++  {
++   "name": "Collage",
++   "bg": "#FFFFFF",
++   "nodes": [
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 23,
++     "w": 344,
++     "h": 332,
++     "fill": "#D5DED6",
++     "name": "Photo 1"
++    },
++    {
++     "kind": "photo",
++     "x": 378,
++     "y": 23,
++     "w": 166,
++     "h": 161,
++     "fill": "#E6DCCB",
++     "name": "Photo 2"
++    },
++    {
++     "kind": "photo",
++     "x": 378,
++     "y": 195,
++     "w": 166,
++     "h": 160,
++     "fill": "#C9D6DC",
++     "name": "Photo 3"
++    }
++   ]
++  }
++ ],
++ "fillable": [
++  {
++   "node": "p0-n0",
++   "kind": "image",
++   "label": "Photo 1",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n1",
++   "kind": "image",
++   "label": "Photo 2",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n2",
++   "kind": "image",
++   "label": "Photo 3",
++   "hint": "Drop a photo into the frame"
++  }
++ ],
++ "version": 1,
++ "created": "2026-12-26T00:00:00.000Z",
++ "updated": "2026-12-26T00:00:00.000Z"
++}
+diff --git a/scripts/templates/photo-collage-20x15-grid.json b/scripts/templates/photo-collage-20x15-grid.json
+new file mode 100644
+index 00000000..0263e4a6
+--- /dev/null
++++ b/scripts/templates/photo-collage-20x15-grid.json
+@@ -0,0 +1,129 @@
++{
++ "id": "photo-collage-20x15-grid",
++ "title": "Photo Collage 20x15, 6 Photos",
++ "categories": [
++  "print",
++  "personal"
++ ],
++ "tags": [
++  "photo",
++  "collage",
++  "photo print",
++  "20x15",
++  "15x20",
++  "grid",
++  "landscape"
++ ],
++ "styleTags": [
++  "minimal",
++  "clean"
++ ],
++ "size": [
++  756,
++  567
++ ],
++ "typography": [],
++ "pages": [
++  {
++   "name": "Collage",
++   "bg": "#FFFFFF",
++   "nodes": [
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 23,
++     "w": 229,
++     "h": 255,
++     "fill": "#D3DCE4",
++     "name": "Photo 1"
++    },
++    {
++     "kind": "photo",
++     "x": 263,
++     "y": 23,
++     "w": 230,
++     "h": 255,
++     "fill": "#E8D5CC",
++     "name": "Photo 2"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 23,
++     "w": 229,
++     "h": 255,
++     "fill": "#D9DFD3",
++     "name": "Photo 3"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 289,
++     "w": 229,
++     "h": 255,
++     "fill": "#EADFC8",
++     "name": "Photo 4"
++    },
++    {
++     "kind": "photo",
++     "x": 263,
++     "y": 289,
++     "w": 230,
++     "h": 255,
++     "fill": "#D6D3E0",
++     "name": "Photo 5"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 289,
++     "w": 229,
++     "h": 255,
++     "fill": "#CFDEDC",
++     "name": "Photo 6"
++    }
++   ]
++  }
++ ],
++ "fillable": [
++  {
++   "node": "p0-n0",
++   "kind": "image",
++   "label": "Photo 1",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n1",
++   "kind": "image",
++   "label": "Photo 2",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n2",
++   "kind": "image",
++   "label": "Photo 3",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n3",
++   "kind": "image",
++   "label": "Photo 4",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n4",
++   "kind": "image",
++   "label": "Photo 5",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n5",
++   "kind": "image",
++   "label": "Photo 6",
++   "hint": "Drop a photo into the frame"
++  }
++ ],
++ "version": 1,
++ "created": "2026-12-26T00:00:00.000Z",
++ "updated": "2026-12-26T00:00:00.000Z"
++}
+diff --git a/scripts/templates/photo-collage-20x15-story.json b/scripts/templates/photo-collage-20x15-story.json
+new file mode 100644
+index 00000000..a907dda8
+--- /dev/null
++++ b/scripts/templates/photo-collage-20x15-story.json
+@@ -0,0 +1,98 @@
++{
++ "id": "photo-collage-20x15-story",
++ "title": "Photo Collage 20x15, 4 Photos",
++ "categories": [
++  "print",
++  "personal"
++ ],
++ "tags": [
++  "photo",
++  "collage",
++  "photo print",
++  "20x15",
++  "15x20",
++  "landscape"
++ ],
++ "styleTags": [
++  "warm",
++  "clean"
++ ],
++ "size": [
++  756,
++  567
++ ],
++ "typography": [],
++ "pages": [
++  {
++   "name": "Collage",
++   "bg": "#FAF6EF",
++   "nodes": [
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 23,
++     "w": 470,
++     "h": 521,
++     "fill": "#C8D3D0",
++     "name": "Photo 1"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 23,
++     "w": 229,
++     "h": 166,
++     "fill": "#E4D3BF",
++     "name": "Photo 2"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 200,
++     "w": 229,
++     "h": 167,
++     "fill": "#D8CBD0",
++     "name": "Photo 3"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 378,
++     "w": 229,
++     "h": 166,
++     "fill": "#D3D9C4",
++     "name": "Photo 4"
++    }
++   ]
++  }
++ ],
++ "fillable": [
++  {
++   "node": "p0-n0",
++   "kind": "image",
++   "label": "Photo 1",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n1",
++   "kind": "image",
++   "label": "Photo 2",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n2",
++   "kind": "image",
++   "label": "Photo 3",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n3",
++   "kind": "image",
++   "label": "Photo 4",
++   "hint": "Drop a photo into the frame"
++  }
++ ],
++ "version": 1,
++ "created": "2026-12-26T00:00:00.000Z",
++ "updated": "2026-12-26T00:00:00.000Z"
++}
+diff --git a/scripts/templates/photo-collage-20x30-memories.json b/scripts/templates/photo-collage-20x30-memories.json
+new file mode 100644
+index 00000000..64ad1273
+--- /dev/null
++++ b/scripts/templates/photo-collage-20x30-memories.json
+@@ -0,0 +1,228 @@
++{
++ "id": "photo-collage-20x30-memories",
++ "title": "Photo Collage 20x30, 9 Photos",
++ "categories": [
++  "print",
++  "personal"
++ ],
++ "tags": [
++  "photo",
++  "collage",
++  "photo print",
++  "20x30",
++  "30x20",
++  "poster",
++  "memories",
++  "portrait"
++ ],
++ "styleTags": [
++  "warm",
++  "elegant"
++ ],
++ "size": [
++  756,
++  1134
++ ],
++ "typography": [
++  {
++   "role": "heading",
++   "family": "Playfair Display",
++   "weight": 600
++  },
++  {
++   "role": "body",
++   "family": "Inter",
++   "weight": 400
++  }
++ ],
++ "pages": [
++  {
++   "name": "Collage",
++   "bg": "#FAF6EF",
++   "nodes": [
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 23,
++     "w": 229,
++     "h": 229,
++     "fill": "#DCCDB8",
++     "name": "Photo 1"
++    },
++    {
++     "kind": "photo",
++     "x": 263,
++     "y": 23,
++     "w": 230,
++     "h": 229,
++     "fill": "#C9D3DA",
++     "name": "Photo 2"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 23,
++     "w": 229,
++     "h": 229,
++     "fill": "#CFD8CC",
++     "name": "Photo 3"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 263,
++     "w": 229,
++     "h": 230,
++     "fill": "#E5CFC4",
++     "name": "Photo 4"
++    },
++    {
++     "kind": "photo",
++     "x": 263,
++     "y": 263,
++     "w": 470,
++     "h": 470,
++     "fill": "#C8D3D0",
++     "name": "Photo 5"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 504,
++     "w": 229,
++     "h": 229,
++     "fill": "#E3D8BE",
++     "name": "Photo 6"
++    },
++    {
++     "kind": "photo",
++     "x": 23,
++     "y": 744,
++     "w": 229,
++     "h": 229,
++     "fill": "#D8CBD0",
++     "name": "Photo 7"
++    },
++    {
++     "kind": "photo",
++     "x": 263,
++     "y": 744,
++     "w": 230,
++     "h": 229,
++     "fill": "#D3D9C4",
++     "name": "Photo 8"
++    },
++    {
++     "kind": "photo",
++     "x": 504,
++     "y": 744,
++     "w": 229,
++     "h": 229,
++     "fill": "#E4D3BF",
++     "name": "Photo 9"
++    },
++    {
++     "kind": "text",
++     "x": 23,
++     "y": 998,
++     "w": 710,
++     "h": 66,
++     "text": "Our summer",
++     "family": "Playfair Display",
++     "size": 48,
++     "weight": 600,
++     "color": "#3B332B",
++     "align": "center",
++     "vAlign": "middle",
++     "lineHeight": 1.2
++    },
++    {
++     "kind": "text",
++     "x": 23,
++     "y": 1068,
++     "w": 710,
++     "h": 28,
++     "text": "June to August 2026",
++     "family": "Inter",
++     "size": 18,
++     "weight": 400,
++     "color": "#6F6458",
++     "align": "center",
++     "vAlign": "middle",
++     "lineHeight": 1.3
++    }
++   ]
++  }
++ ],
++ "fillable": [
++  {
++   "node": "p0-n0",
++   "kind": "image",
++   "label": "Photo 1",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n1",
++   "kind": "image",
++   "label": "Photo 2",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n2",
++   "kind": "image",
++   "label": "Photo 3",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n3",
++   "kind": "image",
++   "label": "Photo 4",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n4",
++   "kind": "image",
++   "label": "Photo 5",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n5",
++   "kind": "image",
++   "label": "Photo 6",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n6",
++   "kind": "image",
++   "label": "Photo 7",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n7",
++   "kind": "image",
++   "label": "Photo 8",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n8",
++   "kind": "image",
++   "label": "Photo 9",
++   "hint": "Drop a photo into the frame"
++  },
++  {
++   "node": "p0-n9",
++   "kind": "text",
++   "label": "Title",
++   "hint": "A trip, a year, a name"
++  },
++  {
++   "node": "p0-n10",
++   "kind": "text",
++   "label": "Date line",
++   "hint": "When or where the photos were taken"
++  }
++ ],
++ "version": 1,
++ "created": "2026-12-26T00:00:00.000Z",
++ "updated": "2026-12-26T00:00:00.000Z"
++}
