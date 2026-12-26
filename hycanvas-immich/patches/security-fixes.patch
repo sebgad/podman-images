@@ -1,0 +1,1083 @@
+diff --git a/.env.example b/.env.example
+index 28c0c5facb0654f9d3b2de694a2bf312d9e414ec..ec0aea6417328db1101320c48d8408789e795e54 100644
+--- a/.env.example
++++ b/.env.example
+@@ -91,7 +91,10 @@ APP_URL="http://localhost:8005"
+ 
+ # NOTE: email delivery is not wired (no SMTP). Verify-email / password-reset /
+ # magic-link tokens are minted and the links are captured in an in-memory dev
+-# outbox, readable at GET /api/v1/auth/dev/outbox (non-production only).
++# outbox. DEV_OUTBOX="true" makes it readable at GET /api/v1/auth/dev/outbox,
++# WITHOUT a login: anyone who can reach the server can then take over accounts.
++# For local development only; ignored when NODE_ENV is production.
++# DEV_OUTBOX="true"
+ 
+ # Social sign-in (generic OIDC). Optional: the "Continue with ..." button shows
+ # only when ISSUER + CLIENT_ID + CLIENT_SECRET are all set. Works with any OIDC
+@@ -261,7 +264,7 @@ LOCAL_STORAGE_PATH=".data/storage"
+ # Transactional email (OPTIONAL). When SMTP_HOST is set, account emails
+ # (verify-email, welcome, password reset, magic link, workspace invite, design
+ # share) are sent for real; unset = they fall back to the in-memory dev outbox (inspect at
+-# GET /api/v1/auth/dev/outbox in dev). Port 465 (or SMTP_TLS=implicit) uses
++# GET /api/v1/auth/dev/outbox with DEV_OUTBOX="true"). Port 465 (or SMTP_TLS=implicit) uses
+ # implicit TLS; otherwise STARTTLS. SMTP_FROM defaults to SMTP_USERNAME.
+ # SMTP_HOST="smtp.example.com"
+ # SMTP_PORT="587"
+diff --git a/CONTRIBUTING.md b/CONTRIBUTING.md
+index 4e6486e39c34b6d2282cb17c548280ab6555a578..61692e28974353e8c1635fad42d6d377648030d1 100644
+--- a/CONTRIBUTING.md
++++ b/CONTRIBUTING.md
+@@ -81,7 +81,7 @@ Open `http://localhost:3000`. The frontend reads the backend base URL from `NEXT
+ Notes for development:
+ - `npm run build:packages` is required before the first `npm run dev` (and after editing any `packages/*` source), because the `@hc/*` packages are consumed from their compiled `dist/`, not their source. `npm run build` and `npm run build:dist` build the packages for you.
+ - The server also runs migrations on boot when `DB_AUTO_MIGRATE=true`, so `npm run db:migrate` is mainly for an explicit, pre-boot migration.
+-- No SMTP is wired: verify-email / password-reset / magic-link links are read from the dev outbox in non-production instead of being emailed.
++- No SMTP is wired: verify-email / password-reset / magic-link links are read from the dev outbox (`GET /api/v1/auth/dev/outbox`, with `DEV_OUTBOX="true"` in `.env`) instead of being emailed.
+ 
+ Prerequisites: Node 24 (see `.nvmrc`), Go 1.25, and PostgreSQL. Object storage is optional; the backend falls back to local files. `JWT_SECRET` is required (the API refuses to start without it); generate one with `openssl rand -hex 32`.
+ 
+diff --git a/DOCKER_SETUP.md b/DOCKER_SETUP.md
+index d539e1086a11a5364dbdccbf621190910e126b84..3ed79ea11b1f07fab1ee8e955d7423e86dd3b6ad 100644
+--- a/DOCKER_SETUP.md
++++ b/DOCKER_SETUP.md
+@@ -267,7 +267,7 @@ Enabled only when both keys are set; otherwise push is a no-op and in-app notifi
+ 
+ ### Email
+ 
+-Email delivery is not wired (no SMTP). Verify-email, password-reset, and magic-link tokens are minted; in non-production their links are captured in an in-memory dev outbox at `GET /api/v1/auth/dev/outbox`.
++Email delivery is not wired (no SMTP). Verify-email, password-reset, and magic-link tokens are minted; their links are captured in an in-memory dev outbox. Outside production, `DEV_OUTBOX=true` makes it readable at `GET /api/v1/auth/dev/outbox` without a login, so set it for local development only.
+ 
+ ### AI
+ 
+diff --git a/backend/cmd/api/main.go b/backend/cmd/api/main.go
+index 3694eae0db2a83b4f49d01eb0e08484a505628a3..22300e5ae301c632951584b3d1aab756e7f03474 100644
+--- a/backend/cmd/api/main.go
++++ b/backend/cmd/api/main.go
+@@ -437,6 +437,7 @@ func main() {
+ 			Storage:       store,
+ 			AccountData:   accountDataSvc,
+ 			Secure:        secureCookies,
++			DevOutbox:     os.Getenv("DEV_OUTBOX") == "true" && !isProd,
+ 			Auth:          authPolicy,
+ 			Captcha:       captchaVerifier,
+ 			CaptchaConfig: captchaCfg,
+diff --git a/backend/internal/httpapi/auth.go b/backend/internal/httpapi/auth.go
+index 87e7c96f9f4e69608858e174883c2b3dcc1e121d..3e1d300425ff5d10852adbf6a9bd37c0a518398f 100644
+--- a/backend/internal/httpapi/auth.go
++++ b/backend/internal/httpapi/auth.go
+@@ -28,7 +28,7 @@ type authedUser struct {
+ // mountAuth attaches the auth + me routes (matching /api/v1/auth/* and /api/v1/me).
+ // `policy` decides which method-specific routes are live; a disabled route
+ // answers 403 rather than being absent, so a client gets a clear reason.
+-func mountAuth(api chi.Router, svc *accounts.Service, secure bool, policy config.AuthPolicy, cap captcha.Verifier) {
++func mountAuth(api chi.Router, svc *accounts.Service, secure, devOutbox bool, policy config.AuthPolicy, cap captcha.Verifier) {
+ 	// gate wraps a handler so it returns 403 when its method is turned off. The
+ 	// route still exists (a 404 would look like a version mismatch); the body
+ 	// says which method is disabled.
+@@ -85,9 +85,9 @@ func mountAuth(api chi.Router, svc *accounts.Service, secure bool, policy config
+ 		magicOn := policy.MagicLinkLogin || policy.MagicLinkSignup
+ 		r.Post("/magic-link/request", gate(magicOn, protect(magicRequestHandler(svc, policy))))
+ 		r.Post("/magic-link", gate(magicOn, magicLinkHandler(svc, secure, policy)))
+-		// Dev-only mail outbox (no SMTP wired); forbidden when cookies are secure
+-		// (production).
+-		r.Get("/dev/outbox", devOutboxHandler(svc, secure))
++		// Dev-only mail outbox (no SMTP wired). It hands out sign-in and reset
++		// links without a login, so it answers only when explicitly turned on.
++		r.Get("/dev/outbox", devOutboxHandler(svc, devOutbox))
+ 	})
+ 	api.With(requireAuth(svc)).Get("/me", meHandler(svc))
+ 	api.With(requireAuth(svc)).Patch("/me", updateMeHandler(svc))
+@@ -449,10 +449,12 @@ func magicLinkHandler(svc *accounts.Service, secure bool, policy config.AuthPoli
+ 	}
+ }
+ 
+-// devOutboxHandler exposes the in-memory mail outbox in non-production only.
+-func devOutboxHandler(svc *accounts.Service, secure bool) http.HandlerFunc {
++// devOutboxHandler exposes the in-memory mail outbox when enabled (see
++// Deps.DevOutbox). The cookie Secure flag is no substitute: a production
++// instance served over plain http runs with it off.
++func devOutboxHandler(svc *accounts.Service, enabled bool) http.HandlerFunc {
+ 	return func(w http.ResponseWriter, r *http.Request) {
+-		if secure {
++		if !enabled {
+ 			problemWithCode(w, r, http.StatusForbidden, "Forbidden", "not available in production", "not_available_in_production")
+ 			return
+ 		}
+diff --git a/backend/internal/httpapi/auth_policy_test.go b/backend/internal/httpapi/auth_policy_test.go
+index 590d38be04ca13614f3c9ffbcddfe76e276e56c3..1ce83d51727ac67dc41b679e1e217f7bd0cbfa17 100644
+--- a/backend/internal/httpapi/auth_policy_test.go
++++ b/backend/internal/httpapi/auth_policy_test.go
+@@ -21,7 +21,7 @@ import (
+ func TestDisabledAuthRoutesReturn403(t *testing.T) {
+ 	r := chi.NewRouter()
+ 	r.Route("/api/v1", func(api chi.Router) {
+-		mountAuth(api, accounts.NewService(nil, "s"), false, config.AuthPolicy{}, nil) // all off, no captcha
++		mountAuth(api, accounts.NewService(nil, "s"), false, false, config.AuthPolicy{}, nil) // all off, no captcha
+ 	})
+ 	srv := httptest.NewServer(r)
+ 	defer srv.Close()
+@@ -85,7 +85,7 @@ func (s stubVerifier) Verify(_ context.Context, _, _ string) error { return s.er
+ func TestCaptchaGuardRejects(t *testing.T) {
+ 	r := chi.NewRouter()
+ 	r.Route("/api/v1", func(api chi.Router) {
+-		mountAuth(api, accounts.NewService(nil, "s"), false,
++		mountAuth(api, accounts.NewService(nil, "s"), false, false,
+ 			config.AuthPolicy{PasswordLogin: true, PasswordSignup: true, MagicLinkLogin: true},
+ 			stubVerifier{err: captcha.ErrFailed})
+ 	})
+@@ -108,7 +108,7 @@ func TestCaptchaGuardRejects(t *testing.T) {
+ func TestCaptchaGuardNilIsPassthrough(t *testing.T) {
+ 	r := chi.NewRouter()
+ 	r.Route("/api/v1", func(api chi.Router) {
+-		mountAuth(api, accounts.NewService(nil, "s"), false, config.AuthPolicy{PasswordLogin: true}, nil)
++		mountAuth(api, accounts.NewService(nil, "s"), false, false, config.AuthPolicy{PasswordLogin: true}, nil)
+ 	})
+ 	srv := httptest.NewServer(r)
+ 	defer srv.Close()
+@@ -122,3 +122,27 @@ func TestCaptchaGuardNilIsPassthrough(t *testing.T) {
+ 		}
+ 	}
+ }
++
++// The outbox holds password-reset and sign-in links and needs no login, so it
++// stays shut unless it was turned on, also when cookies are not Secure (a
++// production instance served over plain http).
++func TestDevOutboxIsOptIn(t *testing.T) {
++	for _, tc := range []struct {
++		secure, devOutbox bool
++		want              int
++	}{
++		{secure: false, devOutbox: false, want: http.StatusForbidden},
++		{secure: true, devOutbox: false, want: http.StatusForbidden},
++		{secure: false, devOutbox: true, want: http.StatusOK},
++	} {
++		r := chi.NewRouter()
++		r.Route("/api/v1", func(api chi.Router) {
++			mountAuth(api, accounts.NewService(nil, "s"), tc.secure, tc.devOutbox, config.AuthPolicy{}, nil)
++		})
++		rec := httptest.NewRecorder()
++		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth/dev/outbox", nil))
++		if rec.Code != tc.want {
++			t.Errorf("outbox with secure=%v devOutbox=%v = %d, want %d", tc.secure, tc.devOutbox, rec.Code, tc.want)
++		}
++	}
++}
+diff --git a/backend/internal/httpapi/extractfile.go b/backend/internal/httpapi/extractfile.go
+index 70a745d3d5bb7298a7e542166d5cd7a07f7bd96e..acff0002cf8eadbd386f0f20aa8ab166e735371e 100644
+--- a/backend/internal/httpapi/extractfile.go
++++ b/backend/internal/httpapi/extractfile.go
+@@ -35,6 +35,12 @@ const (
+ 	// maxExtractedChars caps the returned text; the client caps its combined
+ 	// source budget separately.
+ 	maxExtractedChars = 200_000
++	// maxArchiveBytes caps what one document may unpack to in total, across all
++	// the members read: 20 MiB of zip can hold gigabytes.
++	maxArchiveBytes = 200 << 20 // 200 MiB
++	// maxSheetCols is the last column a worksheet can have (XFD). A row is laid
++	// out up to its highest referenced column, so the reference must be bounded.
++	maxSheetCols = 16384
+ )
+ 
+ // officeMIME maps the accepted extensions to their canonical MIME types. Both
+@@ -123,24 +129,45 @@ func extractFileHandler() http.HandlerFunc {
+ 	}
+ }
+ 
+-// zipFile opens one archive member, returning nil when absent.
+-func zipEntry(zr *zip.Reader, name string) []byte {
++// officeZip is an opened document and what it may still unpack.
++type officeZip struct {
++	*zip.Reader
++	byName map[string]*zip.File
++	left   int64
++}
++
++func openOfficeZip(data []byte) (*officeZip, error) {
++	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
++	if err != nil {
++		return nil, err
++	}
++	z := &officeZip{Reader: zr, byName: make(map[string]*zip.File, len(zr.File)), left: maxArchiveBytes}
+ 	for _, f := range zr.File {
+-		if f.Name != name {
+-			continue
+-		}
+-		rc, err := f.Open()
+-		if err != nil {
+-			return nil
+-		}
+-		defer rc.Close()
+-		b, err := io.ReadAll(io.LimitReader(rc, maxOfficeFileBytes))
+-		if err != nil {
+-			return nil
++		if z.byName[f.Name] == nil {
++			z.byName[f.Name] = f
+ 		}
+-		return b
+ 	}
+-	return nil
++	return z, nil
++}
++
++// entry reads one archive member, returning nil when it is absent or the
++// document has used up what it may unpack.
++func (z *officeZip) entry(name string) []byte {
++	f := z.byName[name]
++	if f == nil || z.left <= 0 {
++		return nil
++	}
++	rc, err := f.Open()
++	if err != nil {
++		return nil
++	}
++	defer rc.Close()
++	b, err := io.ReadAll(io.LimitReader(rc, min(z.left, maxOfficeFileBytes)))
++	z.left -= int64(len(b))
++	if err != nil {
++		return nil
++	}
++	return b
+ }
+ 
+ // collectText walks an OOXML fragment and gathers the character data of every
+@@ -182,11 +209,11 @@ func collectText(xmlData []byte, tag string) []string {
+ // extractDocx returns the document's paragraphs, one line each: w:p elements
+ // delimit paragraphs, their w:t runs concatenate.
+ func extractDocx(data []byte) (string, error) {
+-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
++	zr, err := openOfficeZip(data)
+ 	if err != nil {
+ 		return "", err
+ 	}
+-	doc := zipEntry(zr, "word/document.xml")
++	doc := zr.entry("word/document.xml")
+ 	if doc == nil {
+ 		return "", fmt.Errorf("word/document.xml missing")
+ 	}
+@@ -243,7 +270,7 @@ var slideNameRe = regexp.MustCompile(`^ppt/slides/slide(\d+)\.xml$`)
+ // extractPptx returns each slide's text in DECK order (slide file names sort
+ // numerically, not lexically: slide10 follows slide9), one block per slide.
+ func extractPptx(data []byte) (string, error) {
+-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
++	zr, err := openOfficeZip(data)
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -263,8 +290,12 @@ func extractPptx(data []byte) (string, error) {
+ 	}
+ 	sort.Slice(slides, func(i, j int) bool { return slides[i].n < slides[j].n })
+ 	var blocks []string
++	size := 0
+ 	for _, s := range slides {
+-		texts := collectText(zipEntry(zr, s.name), "t") // a:t runs
++		if size >= maxExtractedChars {
++			break // the caller cuts the text here anyway
++		}
++		texts := collectText(zr.entry(s.name), "t") // a:t runs
+ 		var lines []string
+ 		for _, t := range texts {
+ 			if s := strings.TrimSpace(t); s != "" {
+@@ -272,7 +303,9 @@ func extractPptx(data []byte) (string, error) {
+ 			}
+ 		}
+ 		if len(lines) > 0 {
+-			blocks = append(blocks, fmt.Sprintf("[Slide %d]\n%s", s.n, strings.Join(lines, "\n")))
++			block := fmt.Sprintf("[Slide %d]\n%s", s.n, strings.Join(lines, "\n"))
++			blocks = append(blocks, block)
++			size += len(block)
+ 		}
+ 	}
+ 	return strings.Join(blocks, "\n\n"), nil
+@@ -286,7 +319,7 @@ func extractPptx(data []byte) (string, error) {
+ // under the wrong headers), shared strings are resolved, rich inline strings
+ // join their runs into one cell, and formulas contribute cached values.
+ func extractXlsx(data []byte) (string, error) {
+-	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
++	zr, err := openOfficeZip(data)
+ 	if err != nil {
+ 		return "", err
+ 	}
+@@ -296,10 +329,16 @@ func extractXlsx(data []byte) (string, error) {
+ 		return "", fmt.Errorf("no sheets")
+ 	}
+ 	var blocks []string
++	size := 0
+ 	for _, sh := range sheets {
+-		rows := xlsxSheetRows(zipEntry(zr, sh.path), shared)
++		if size >= maxExtractedChars {
++			break // the caller cuts the text here anyway
++		}
++		rows := xlsxSheetRows(zr.entry(sh.path), shared)
+ 		if len(rows) > 0 {
+-			blocks = append(blocks, fmt.Sprintf("[Sheet: %s]\n%s", sh.name, strings.Join(rows, "\n")))
++			block := fmt.Sprintf("[Sheet: %s]\n%s", sh.name, strings.Join(rows, "\n"))
++			blocks = append(blocks, block)
++			size += len(block)
+ 		}
+ 	}
+ 	return strings.Join(blocks, "\n\n"), nil
+@@ -313,9 +352,9 @@ type xlsxSheet struct {
+ // xlsxSheetOrder reads the workbook's sheet list (display order + names) and
+ // resolves each sheet's worksheet part via the workbook rels. Falls back to
+ // numeric file order with synthetic names when either part is missing.
+-func xlsxSheetOrder(zr *zip.Reader) []xlsxSheet {
++func xlsxSheetOrder(zr *officeZip) []xlsxSheet {
+ 	rels := map[string]string{} // rId -> part path
+-	if b := zipEntry(zr, "xl/_rels/workbook.xml.rels"); b != nil {
++	if b := zr.entry("xl/_rels/workbook.xml.rels"); b != nil {
+ 		dec := xml.NewDecoder(bytes.NewReader(b))
+ 		for {
+ 			tok, err := dec.Token()
+@@ -344,7 +383,7 @@ func xlsxSheetOrder(zr *zip.Reader) []xlsxSheet {
+ 		}
+ 	}
+ 	var sheets []xlsxSheet
+-	if b := zipEntry(zr, "xl/workbook.xml"); b != nil {
++	if b := zr.entry("xl/workbook.xml"); b != nil {
+ 		dec := xml.NewDecoder(bytes.NewReader(b))
+ 		for {
+ 			tok, err := dec.Token()
+@@ -390,8 +429,8 @@ func xlsxSheetOrder(zr *zip.Reader) []xlsxSheet {
+ 
+ // xlsxSharedStrings reads the shared-string table (si entries in order; plain
+ // t or rich runs both concatenate).
+-func xlsxSharedStrings(zr *zip.Reader) []string {
+-	b := zipEntry(zr, "xl/sharedStrings.xml")
++func xlsxSharedStrings(zr *officeZip) []string {
++	b := zr.entry("xl/sharedStrings.xml")
+ 	if b == nil {
+ 		return nil
+ 	}
+@@ -437,6 +476,9 @@ func colIndexFromRef(ref string) int {
+ 	seen := false
+ 	for _, ch := range ref {
+ 		if ch >= 'A' && ch <= 'Z' {
++			if n > maxSheetCols {
++				break // past the last column already; more letters would overflow
++			}
+ 			n = n*26 + int(ch-'A') + 1
+ 			seen = true
+ 			continue
+@@ -452,7 +494,8 @@ func colIndexFromRef(ref string) int {
+ // xlsxSheetRows walks one worksheet: cells land at their REFERENCED column
+ // (missing cells stay empty), a cell's value accumulates across every v/t
+ // inside it (rich inline strings are several t runs, ONE cell), and shared
+-// refs resolve at cell end.
++// refs resolve at cell end. Cells past the last possible column are ignored, and
++// reading stops once the rows hold more text than the caller keeps.
+ func xlsxSheetRows(sheet []byte, shared []string) []string {
+ 	if sheet == nil {
+ 		return nil
+@@ -466,24 +509,29 @@ func xlsxSheetRows(sheet []byte, shared []string) []string {
+ 	cellType := ""
+ 	var val strings.Builder
+ 	inCell, inV := false, false
++	size := 0
+ 	flushRow := func() {
+ 		if maxCol < 0 {
+ 			return
+ 		}
+-		out := make([]string, maxCol+1)
+-		for c, v := range cells {
+-			if c >= 0 && c <= maxCol {
+-				out[c] = v
++		// Built cell by cell and only as far as needed: one long shared string
++		// can be referenced by every cell of a row.
++		var out strings.Builder
++		for c := 0; c <= maxCol && out.Len() <= maxExtractedChars; c++ {
++			if c > 0 {
++				out.WriteByte('\t')
+ 			}
++			out.WriteString(cells[c])
+ 		}
+-		if line := strings.TrimRight(strings.Join(out, "\t"), "\t"); strings.TrimSpace(line) != "" {
++		size += out.Len()
++		if line := strings.TrimRight(out.String(), "\t"); strings.TrimSpace(line) != "" {
+ 			rows = append(rows, line)
+ 		}
+ 		cells = map[int]string{}
+ 		maxCol = -1
+ 		nextCol = 0
+ 	}
+-	for {
++	for size < maxExtractedChars {
+ 		tok, err := dec.Token()
+ 		if err != nil {
+ 			break
+@@ -496,7 +544,6 @@ func xlsxSheetRows(sheet []byte, shared []string) []string {
+ 				maxCol = -1
+ 				nextCol = 0
+ 			case "c":
+-				inCell = true
+ 				cellType = ""
+ 				val.Reset()
+ 				curCol = nextCol
+@@ -510,6 +557,7 @@ func xlsxSheetRows(sheet []byte, shared []string) []string {
+ 						}
+ 					}
+ 				}
++				inCell = curCol < maxSheetCols
+ 			case "v", "t":
+ 				if inCell {
+ 					inV = true
+@@ -527,9 +575,9 @@ func xlsxSheetRows(sheet []byte, shared []string) []string {
+ 							s = shared[i]
+ 						}
+ 					}
+-					cells[curCol] = s
+-					if curCol > maxCol {
+-						maxCol = curCol
++					if s != "" {
++						cells[curCol] = s
++						maxCol = max(maxCol, curCol)
+ 					}
+ 					nextCol = curCol + 1
+ 					inCell = false
+diff --git a/backend/internal/httpapi/extractfile_test.go b/backend/internal/httpapi/extractfile_test.go
+index b03c8fcd008ed5abb1757d0bbd47eff96ae4b298..2b0e4374e5a72a343f35162e2a2d65e6d7ba7a0b 100644
+--- a/backend/internal/httpapi/extractfile_test.go
++++ b/backend/internal/httpapi/extractfile_test.go
+@@ -6,6 +6,7 @@ package httpapi
+ import (
+ 	"archive/zip"
+ 	"bytes"
++	"fmt"
+ 	"strings"
+ 	"testing"
+ )
+@@ -182,3 +183,69 @@ func TestExtractXlsxWorkbookOrderAndNames(t *testing.T) {
+ 		t.Fatalf("sheet name mapped to the wrong worksheet part:\n%s", text)
+ 	}
+ }
++
++const worksheetHead = `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>`
++
++// A few bytes naming an absurd column must not size a row: "ZZZZZZZ1" alone
++// used to ask for more than a hundred gigabytes.
++func TestExtractXlsxIgnoresImpossibleColumns(t *testing.T) {
++	sheet := worksheetHead +
++		`<row r="1"><c r="A1"><v>1</v></c><c r="XFE1"><v>2</v></c><c r="ZZZZZZZ1"><v>3</v></c><c r="` + strings.Repeat("Z", 40) + `1"><v>4</v></c></row>` +
++		`<row r="2"><c r="A2"><v>5</v></c><c r="XFD2"><v>6</v></c></row></sheetData></worksheet>`
++	text, err := extractXlsx(buildZip(t, map[string]string{"xl/worksheets/sheet1.xml": sheet}))
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := "[Sheet: Sheet 1]\n1\n5" + strings.Repeat("\t", maxSheetCols-1) + "6"
++	if text != want {
++		t.Fatalf("got %d bytes, want %d", len(text), len(want))
++	}
++}
++
++// Small files that unfold into huge text: a wide row repeated, and one long
++// shared string used by every cell.
++func TestExtractXlsxBoundsText(t *testing.T) {
++	const slack = 2 * maxExtractedChars
++	for name, entries := range map[string]map[string]string{
++		"wide rows": {
++			"xl/worksheets/sheet1.xml": worksheetHead + strings.Repeat(`<row><c r="XFD1"><v>1</v></c></row>`, 50_000) + `</sheetData></worksheet>`,
++		},
++		"long shared string": {
++			"xl/sharedStrings.xml":     `<sst><si><t>` + strings.Repeat("x", maxExtractedChars/2) + `</t></si></sst>`,
++			"xl/worksheets/sheet1.xml": worksheetHead + `<row>` + strings.Repeat(`<c t="s"><v>0</v></c>`, 16_000) + `</row></sheetData></worksheet>`,
++		},
++	} {
++		text, err := extractXlsx(buildZip(t, entries))
++		if err != nil {
++			t.Fatalf("%s: %v", name, err)
++		}
++		if len(text) < maxExtractedChars || len(text) > slack {
++			t.Errorf("%s: extracted %d bytes, want between %d and %d", name, len(text), maxExtractedChars, slack)
++		}
++	}
++}
++
++func TestExtractPptxBoundsText(t *testing.T) {
++	entries := map[string]string{}
++	for i := 1; i <= 20; i++ {
++		entries[fmt.Sprintf("ppt/slides/slide%d.xml", i)] = `<sld><t>` + strings.Repeat("x", maxExtractedChars/2) + `</t></sld>`
++	}
++	text, err := extractPptx(buildZip(t, entries))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if len(text) < maxExtractedChars || len(text) > 2*maxExtractedChars {
++		t.Errorf("extracted %d bytes", len(text))
++	}
++}
++
++func TestOfficeZipStopsUnpacking(t *testing.T) {
++	z, err := openOfficeZip(buildZip(t, map[string]string{"a": "12345678", "b": "12345678"}))
++	if err != nil {
++		t.Fatal(err)
++	}
++	z.left = 10
++	if a, b, again := z.entry("a"), z.entry("b"), z.entry("a"); len(a) != 8 || len(b) != 2 || again != nil {
++		t.Errorf("read %d, %d and %d bytes, want 8, 2 and none", len(a), len(b), len(again))
++	}
++}
+diff --git a/backend/internal/httpapi/render.go b/backend/internal/httpapi/render.go
+index c2d9f605de0795e2c9111429b7a14d15ea5ac335..20bf5750a5ca9af3a99f4524bc725dc1d700f90c 100644
+--- a/backend/internal/httpapi/render.go
++++ b/backend/internal/httpapi/render.go
+@@ -51,6 +51,10 @@ func renderVideoHandler(p *persistence.Service, acct *accounts.Service) http.Han
+ 				problemWithCode(w, r, http.StatusServiceUnavailable, "Service Unavailable", "video encoding is unavailable (ffmpeg not installed)", "ffmpeg_unavailable")
+ 				return
+ 			}
++			if errors.Is(err, render.ErrTooLarge) {
++				problemWithCode(w, r, http.StatusUnprocessableEntity, "Unprocessable Entity", "the page is too large to render at this scale", "page_too_large_to_render")
++				return
++			}
+ 			problemWithCode(w, r, http.StatusBadRequest, "Bad Request", "could not render video", "could_not_render_video")
+ 			return
+ 		}
+@@ -117,6 +121,10 @@ func renderRasterHandler(p *persistence.Service, acct *accounts.Service, up *upl
+ 			out, err = render.ToPNG(render.Design(file), page, scale)
+ 			mime = "image/png"
+ 		}
++		if errors.Is(err, render.ErrTooLarge) {
++			problemWithCode(w, r, http.StatusUnprocessableEntity, "Unprocessable Entity", "the page is too large to render at this scale", "page_too_large_to_render")
++			return
++		}
+ 		if err != nil {
+ 			problemWithCode(w, r, http.StatusBadRequest, "Bad Request", "page index out of range", "page_index_out_of_range")
+ 			return
+diff --git a/backend/internal/httpapi/server.go b/backend/internal/httpapi/server.go
+index 0d7c64ba598dfa74ede0b1b376371b02e6c75871..3f52db32049aa30f7719d62e2a62ec3fa45e762a 100644
+--- a/backend/internal/httpapi/server.go
++++ b/backend/internal/httpapi/server.go
+@@ -74,6 +74,7 @@ type Deps struct {
+ 	Storage       storage.Driver
+ 	AccountData   *accountdata.Service
+ 	Secure        bool                 // set Secure on session cookies (production / HTTPS)
++	DevOutbox     bool                 // serve the unauthenticated dev mail outbox; never in production
+ 	Auth          config.AuthPolicy    // which sign-in methods and signups are enabled
+ 	Captcha       captcha.Verifier     // optional CAPTCHA gate on the auth forms; nil = off
+ 	CaptchaConfig config.CaptchaConfig // public captcha config (provider/site key) for the sign-in page
+@@ -133,7 +134,7 @@ func NewRouter(d Deps) http.Handler {
+ 		// Ported: auth + accounts (login / logout / me). Other modules mount here
+ 		// as they are migrated; the reverse proxy keeps unported routes on Node.
+ 		if d.Accounts != nil {
+-			mountAuth(api, d.Accounts, d.Secure, d.Auth, d.Captcha)
++			mountAuth(api, d.Accounts, d.Secure, d.DevOutbox, d.Auth, d.Captcha)
+ 			mountWorkspaces(api, d.Accounts)
+ 			mountMembers(api, d.Accounts)
+ 		}
+diff --git a/backend/internal/render/composite.go b/backend/internal/render/composite.go
+index f2fc3a2c7eefb75b1624f6b6e4b3c85f9f21bc71..da0098fd01f0a3ded6b84b8d7636abfce16b72cc 100644
+--- a/backend/internal/render/composite.go
++++ b/backend/internal/render/composite.go
+@@ -492,7 +492,7 @@ func (rc *rctx) takeLayer() *image.RGBA {
+ 		}
+ 		return l
+ 	}
+-	return image.NewRGBA(rc.dst.Rect)
++	return rc.newLayer()
+ }
+ 
+ func (rc *rctx) releaseLayer(l *image.RGBA) {
+@@ -500,7 +500,9 @@ func (rc *rctx) releaseLayer(l *image.RGBA) {
+ 	// pay for its own allocation rather than hold the memory forever.
+ 	if len(rc.layerPool) < 2 {
+ 		rc.layerPool = append(rc.layerPool, l)
++		return
+ 	}
++	rc.pixelsLeft += rc.w * rc.h
+ }
+ 
+ // Scratch float64 planes for the blur passes. Blurring needs a work plane per
+diff --git a/backend/internal/render/pdffx.go b/backend/internal/render/pdffx.go
+index 3628cb14d34eaae32d335bf29e6c0a1225bedbe5..e4164b628af6c2d479b02a7c664d59971f0db613 100644
+--- a/backend/internal/render/pdffx.go
++++ b/backend/internal/render/pdffx.go
+@@ -296,10 +296,11 @@ func (c *pdfCtx) fxLayers(node map[string]any, fx pdfFx) (under, body *pdfImage,
+ 	if synth == nil {
+ 		return
+ 	}
+-	content, err := toRaster(synth, 0, fxRasterScale, true)
++	content, release, err := rasterize(synth, 0, fxRasterScale, true)
+ 	if err != nil {
+ 		return
+ 	}
++	defer release()
+ 	shift := func(r [4]float64) [4]float64 { return [4]float64{r[0] + offX, r[1] + offY, r[2], r[3]} }
+ 	if fx.composed {
+ 		// One image = the raster path's isolated layer: content, shadows,
+diff --git a/backend/internal/render/raster.go b/backend/internal/render/raster.go
+index 5b612a04f96936d6b356f9f81b490b4f69008292..492dec3141d18a34f115977fca2223dd9bb32a73 100644
+--- a/backend/internal/render/raster.go
++++ b/backend/internal/render/raster.go
+@@ -119,6 +119,8 @@ type rctx struct {
+ 	alpha float64         // effective opacity of the node subtree being drawn
+ 	// Reusable page-sized buffers for blend/shadow layer isolation.
+ 	layerPool []*image.RGBA
++	// Pixels this render may still allocate for layers (see rasterlimit.go).
++	pixelsLeft int
+ }
+ 
+ // paint wraps a gradient/pattern source with the current subtree opacity.
+@@ -1606,27 +1608,46 @@ func ToRaster(file Design, pageIndex int, scale float64) (*image.RGBA, error) {
+ // stager uses so a partial or faded element composites correctly as an overlay
+ // (an opaque-white element PNG would occlude everything beneath it).
+ func toRaster(file Design, pageIndex int, scale float64, transparent bool) (*image.RGBA, error) {
++	img, release, err := rasterize(file, pageIndex, scale, transparent)
++	if err != nil {
++		return nil, err
++	}
++	release()
++	return img, nil
++}
++
++// rasterize is toRaster for callers that go on to encode the image: the memory
++// stays reserved until they call release (nil on error).
++func rasterize(file Design, pageIndex int, scale float64, transparent bool) (img *image.RGBA, release func(), err error) {
+ 	// Evaluate any procedural graphs at THIS export's scale before drawing
+ 	// (F40 FR-21): a graph re-evaluates for a 4x export rather than having a
+ 	// screen-resolution bake scaled up. Returns the input untouched when the
+ 	// document has no graphs, so an ordinary export pays nothing.
+ 	pages := asArr(file["pages"])
+ 	if pageIndex < 0 || pageIndex >= len(pages) {
+-		return nil, ErrPageRange
++		return nil, nil, ErrPageRange
+ 	}
+ 	if scale <= 0 {
+ 		scale = 1
+ 	}
+ 	page := asObj(pages[pageIndex])
+-	w, h := asNum(page["width"]), asNum(page["height"])
+-	pw := int(math.Round(w * scale))
+-	ph := int(math.Round(h * scale))
+-	if pw < 1 {
+-		pw = 1
+-	}
+-	if ph < 1 {
+-		ph = 1
++	pw, ph, err := rasterSize(asNum(page["width"]), asNum(page["height"]), scale)
++	if err != nil {
++		return nil, nil, err
+ 	}
++	reserved, free := reserveRaster(pw * ph)
++	defer func() {
++		rec := recover()
++		if rec == nil && err == nil {
++			return // the caller releases
++		}
++		free()
++		if rec == ErrTooLarge {
++			img, release, err = nil, nil, ErrTooLarge
++		} else if rec != nil {
++			panic(rec)
++		}
++	}()
+ 	// Prefer the embedded Arial-metric fallback (Liberation Sans) so unregistered
+ 	// / "system" text matches the browser's width metrics; fall back to the Go
+ 	// font only if it somehow fails to parse.
+@@ -1635,11 +1656,11 @@ func toRaster(file Design, pageIndex int, scale float64, transparent bool) (*ima
+ 		var err error
+ 		fnt, err = opentype.Parse(goregular.TTF)
+ 		if err != nil {
+-			return nil, err
++			return nil, nil, err
+ 		}
+ 	}
+ 	dst := image.NewRGBA(image.Rect(0, 0, pw, ph))
+-	rc := &rctx{dst: dst, w: pw, h: ph, font: fnt, boxes: pageBoxMap(page), alpha: 1}
++	rc := &rctx{dst: dst, w: pw, h: ph, font: fnt, boxes: pageBoxMap(page), alpha: 1, pixelsLeft: reserved - pw*ph}
+ 	base := matScale(scale)
+ 	rc.base = base
+ 
+@@ -1659,7 +1680,7 @@ func toRaster(file Design, pageIndex int, scale float64, transparent bool) (*ima
+ 	for _, n := range asArr(page["children"]) {
+ 		rc.rasterNode(base, asObj(n))
+ 	}
+-	return dst, nil
++	return dst, free, nil
+ }
+ 
+ // ToElementPNG rasterizes a page's nodes onto a TRANSPARENT background and
+@@ -1667,10 +1688,11 @@ func toRaster(file Design, pageIndex int, scale float64, transparent bool) (*ima
+ // for compositing as an overlay, so partial/faded/animated elements keep their
+ // alpha instead of arriving on an opaque white card.
+ func ToElementPNG(file Design, pageIndex int, scale float64) ([]byte, error) {
+-	img, err := toRaster(file, pageIndex, scale, true)
++	img, release, err := rasterize(file, pageIndex, scale, true)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	defer release()
+ 	var buf bytes.Buffer
+ 	if err := png.Encode(&buf, img); err != nil {
+ 		return nil, err
+@@ -1680,10 +1702,11 @@ func ToElementPNG(file Design, pageIndex int, scale float64) ([]byte, error) {
+ 
+ // ToPNG renders a page to PNG bytes.
+ func ToPNG(file Design, pageIndex int, scale float64) ([]byte, error) {
+-	img, err := ToRaster(file, pageIndex, scale)
++	img, release, err := rasterize(file, pageIndex, scale, false)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	defer release()
+ 	var buf bytes.Buffer
+ 	if err := png.Encode(&buf, img); err != nil {
+ 		return nil, err
+@@ -1693,10 +1716,11 @@ func ToPNG(file Design, pageIndex int, scale float64) ([]byte, error) {
+ 
+ // ToJPEG renders a page to JPEG bytes (over a flattened opaque background).
+ func ToJPEG(file Design, pageIndex int, scale float64, quality int) ([]byte, error) {
+-	img, err := ToRaster(file, pageIndex, scale)
++	img, release, err := rasterize(file, pageIndex, scale, false)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	defer release()
+ 	if quality <= 0 || quality > 100 {
+ 		quality = 90
+ 	}
+diff --git a/backend/internal/render/rasterlimit.go b/backend/internal/render/rasterlimit.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..84daae5ea4b30d8939a6a16abf17767aba57788a
+--- /dev/null
++++ b/backend/internal/render/rasterlimit.go
+@@ -0,0 +1,59 @@
++package render
++
++import (
++	"context"
++	"image"
++	"math"
++
++	"golang.org/x/sync/semaphore"
++)
++
++// Page and node sizes come from the design file and are not bounded there, so
++// without a limit one oversized page, or a few large exports at once, takes the
++// whole server down: Go cannot recover from running out of memory. All sizes
++// are pixels at 4 bytes each.
++const (
++	// maxPagePixels bounds one page. It fits a full-HD page at the largest
++	// export scale (8) and an A0 poster at 300 dpi.
++	maxPagePixels = 150_000_000
++	// maxRasterPixels bounds the page buffers of all renders running at the
++	// same time, isolated layers included. Further renders wait their turn.
++	maxRasterPixels = 300_000_000
++	// minRenderPixels is what even a small page may use, so that deeply nested
++	// effects keep working at ordinary sizes.
++	minRenderPixels = 64_000_000
++	// buffersPerRender is the page buffer plus the isolated layers a larger
++	// page gets. Layers are needed per nesting level of effects, not per node.
++	buffersPerRender = 6
++)
++
++var rasterMemory = semaphore.NewWeighted(maxRasterPixels)
++
++// rasterSize returns the pixel size of a page, or ErrTooLarge.
++func rasterSize(w, h, scale float64) (int, int, error) {
++	pw := math.Max(1, math.Round(w*scale))
++	ph := math.Max(1, math.Round(h*scale))
++	if !(pw*ph <= maxPagePixels) { // also catches NaN
++		return 0, 0, ErrTooLarge
++	}
++	return int(pw), int(ph), nil
++}
++
++// reserveRaster waits until a render of a page this size fits, and returns the
++// pixels it may use along with the function that gives them back.
++func reserveRaster(pagePixels int) (int, func()) {
++	n := min(max(buffersPerRender*pagePixels, minRenderPixels), maxRasterPixels)
++	_ = rasterMemory.Acquire(context.Background(), int64(n)) // fails only on a cancelled context
++	return n, func() { rasterMemory.Release(int64(n)) }
++}
++
++// newLayer allocates a page-sized layer within the render's reservation. Layers
++// are taken deep inside the recursive drawing code, which has no error returns,
++// so running out unwinds to toRaster by panic.
++func (rc *rctx) newLayer() *image.RGBA {
++	if rc.w*rc.h > rc.pixelsLeft {
++		panic(ErrTooLarge)
++	}
++	rc.pixelsLeft -= rc.w * rc.h
++	return image.NewRGBA(rc.dst.Rect)
++}
+diff --git a/backend/internal/render/rasterlimit_test.go b/backend/internal/render/rasterlimit_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b30f3dd9da67a07344e3088c26ad5010b289cad
+--- /dev/null
++++ b/backend/internal/render/rasterlimit_test.go
+@@ -0,0 +1,118 @@
++package render
++
++import (
++	"errors"
++	"math"
++	"testing"
++	"time"
++)
++
++func pageOf(w, h float64, children ...any) Design {
++	return Design{"pages": []any{map[string]any{"width": w, "height": h, "children": children}}}
++}
++
++func TestRasterSize(t *testing.T) {
++	for _, tc := range []struct {
++		name        string
++		w, h, scale float64
++		ok          bool
++	}{
++		{"full HD at the largest scale", 1920, 1080, 8, true},
++		{"A0 at 300 dpi", 9933, 14043, 1, true},
++		{"no size", 0, 0, 1, true},
++		{"huge page", 1e6, 1e6, 1, false},
++		{"huge at this scale only", 5000, 5000, 8, false},
++		{"beyond any integer", 1e300, 1, 1, false},
++		{"infinite", math.Inf(1), 0, 1, false},
++		{"not a number", math.NaN(), 100, 1, false},
++	} {
++		if _, _, err := rasterSize(tc.w, tc.h, tc.scale); (err == nil) != tc.ok {
++			t.Errorf("%s: err = %v, want ok = %v", tc.name, err, tc.ok)
++		}
++	}
++}
++
++func TestOversizedPageIsRefused(t *testing.T) {
++	if _, err := ToPNG(pageOf(1e6, 1e6), 0, 1); !errors.Is(err, ErrTooLarge) {
++		t.Errorf("ToPNG = %v, want ErrTooLarge", err)
++	}
++	if _, err := ToElementPNG(pageOf(1e6, 1e6), 0, 1); !errors.Is(err, ErrTooLarge) {
++		t.Errorf("ToElementPNG = %v, want ErrTooLarge", err)
++	}
++}
++
++// Every nesting level of a blended group holds one more page-sized layer.
++func nestedBlends(depth int, size float64) map[string]any {
++	node := map[string]any{"id": "leaf", "type": "shape", "shape": "rect", "size": map[string]any{"width": 10.0, "height": 10.0}}
++	for i := 0; i < depth; i++ {
++		node = map[string]any{
++			"type": "group", "blendMode": "multiply",
++			"size": map[string]any{"width": size, "height": size}, "children": []any{node},
++		}
++	}
++	return node
++}
++
++func TestNestedLayersAreBounded(t *testing.T) {
++	const size = 3000 // 9 megapixels: the page and five layers fit
++	if _, err := ToRaster(pageOf(size, size, nestedBlends(5, size)), 0, 1); err != nil {
++		t.Errorf("five nested blends: %v", err)
++	}
++	if _, err := ToRaster(pageOf(size, size, nestedBlends(12, size)), 0, 1); !errors.Is(err, ErrTooLarge) {
++		t.Errorf("twelve nested blends = %v, want ErrTooLarge", err)
++	}
++	// Siblings reuse layers, so their number does not matter.
++	var many []any
++	for i := 0; i < 20; i++ {
++		many = append(many, nestedBlends(3, 1000))
++	}
++	if _, err := ToRaster(pageOf(1000, 1000, many...), 0, 1); err != nil {
++		t.Errorf("many blended siblings: %v", err)
++	}
++	if _, err := ToPNG(pageOf(10, 10), 0, 1); err != nil {
++		t.Errorf("ToPNG: %v", err)
++	}
++	if _, err := ToJPEG(pageOf(10, 10), 0, 1, 90); err != nil {
++		t.Errorf("ToJPEG: %v", err)
++	}
++	// Finished and refused renders gave their memory back.
++	if !rasterMemory.TryAcquire(maxRasterPixels) {
++		t.Fatal("a finished render still holds memory")
++	}
++	rasterMemory.Release(maxRasterPixels)
++}
++
++// The image is still in memory while it is being encoded.
++func TestMemoryStaysReservedUntilRelease(t *testing.T) {
++	_, release, err := rasterize(pageOf(10, 10), 0, 1, false)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if rasterMemory.TryAcquire(maxRasterPixels) {
++		rasterMemory.Release(maxRasterPixels)
++		t.Error("the reservation ended before release")
++	}
++	release()
++	if !rasterMemory.TryAcquire(maxRasterPixels) {
++		t.Fatal("release kept memory")
++	}
++	rasterMemory.Release(maxRasterPixels)
++}
++
++func TestRendersWaitForMemory(t *testing.T) {
++	_, release := reserveRaster(maxPagePixels)
++	done := make(chan error, 1)
++	go func() {
++		_, err := ToRaster(pageOf(10, 10), 0, 1)
++		done <- err
++	}()
++	select {
++	case <-done:
++		t.Error("a render started although the memory was taken")
++	case <-time.After(100 * time.Millisecond):
++	}
++	release()
++	if err := <-done; err != nil {
++		t.Errorf("waiting render: %v", err)
++	}
++}
+diff --git a/backend/internal/render/render.go b/backend/internal/render/render.go
+index 22e6413cdebdcce1d3e4f10d5fef4ce863903881..25c282947d516e9af63e3bc56fb9a5472c3187ca 100644
+--- a/backend/internal/render/render.go
++++ b/backend/internal/render/render.go
+@@ -4,3 +4,7 @@ import "errors"
+ 
+ // ErrPageRange is returned when a requested page index is out of range.
+ var ErrPageRange = errors.New("page index out of range")
++
++// ErrTooLarge is returned when rasterizing a page would take more memory than
++// one render may use.
++var ErrTooLarge = errors.New("page too large to render at this scale")
+diff --git a/backend/internal/sharing/sharing.go b/backend/internal/sharing/sharing.go
+index 0878394f7d7d50c059f5d0a7901c8af777c4d34b..3e119c5e87208e860150e3805c70132d6d9715b9 100644
+--- a/backend/internal/sharing/sharing.go
++++ b/backend/internal/sharing/sharing.go
+@@ -538,7 +538,9 @@ func roleView(r RoleRow) CustomRoleView {
+ }
+ 
+ // GetSharing returns the Share dialog payload (FR-5). Any caller with view
+-// access may read it.
++// access may read it, but the links only with the `share` capability: a link's
++// token is all it takes to gain that link's access, so a viewer who could read
++// an edit link could make themselves an editor.
+ func (s *Service) GetSharing(ctx context.Context, designID, userID string) (DesignSharingView, error) {
+ 	myAccess, err := s.resolveForUser(ctx, designID, userID, "", nil)
+ 	if err != nil {
+@@ -555,9 +557,11 @@ func (s *Service) GetSharing(ctx context.Context, designID, userID string) (Desi
+ 	if err != nil {
+ 		return DesignSharingView{}, err
+ 	}
+-	links, err := s.listLinksForDesign(ctx, designID)
+-	if err != nil {
+-		return DesignSharingView{}, err
++	var links []LinkRow
++	if has(myAccess, authz.CapShare) {
++		if links, err = s.listLinksForDesign(ctx, designID); err != nil {
++			return DesignSharingView{}, err
++		}
+ 	}
+ 	roles, err := s.listCustomRolesForDesign(ctx, workspaceID, designID)
+ 	if err != nil {
+diff --git a/backend/internal/sharing/sharing_test.go b/backend/internal/sharing/sharing_test.go
+index de5e79aff674f6bbfef60407589e9cafbb02cd90..051d70219d58992dfc2507e58821a06058eec836 100644
+--- a/backend/internal/sharing/sharing_test.go
++++ b/backend/internal/sharing/sharing_test.go
+@@ -205,6 +205,16 @@ func TestSharing_DB(t *testing.T) {
+ 		t.Fatalf("sharing view counts wrong: grants=%d links=%d roles=%d", len(view.Grants), len(view.Links), len(view.CustomRoles))
+ 	}
+ 
++	// Someone the design is shared with sees the dialog, but not the links: the
++	// token of an edit link would make them an editor.
++	guestView, err := svc.GetSharing(ctx, designID, outsider.ID)
++	if err != nil {
++		t.Fatalf("GetSharing as guest: %v", err)
++	}
++	if guestView.Links == nil || len(guestView.Links) != 0 {
++		t.Fatalf("guest must get an empty link list, got %+v", guestView.Links)
++	}
++
+ 	// Remove grant -> outsider loses access.
+ 	if err := svc.RemoveGrant(ctx, grant.ID, owner.ID); err != nil {
+ 		t.Fatalf("RemoveGrant: %v", err)
+diff --git a/frontend/public/locales/de.json b/frontend/public/locales/de.json
+index 95e55271f3a811ca5fa4daa181b5a21a165c4c1f..6ff6a5a53ec6743bbf320364f3cc0d2b8fdd183a 100644
+--- a/frontend/public/locales/de.json
++++ b/frontend/public/locales/de.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "Dazu hast du keine Berechtigung.",
+   "errors.api_not_workspace_member": "Du bist kein Mitglied dieses Workspace.",
+   "errors.api_page_index_out_of_range": "Diese Seitenzahl liegt außerhalb des gültigen Bereichs.",
++  "errors.api_page_too_large_to_render": "Diese Seite ist für diese Skalierung zu groß. Wähle eine kleinere Skalierung.",
+   "errors.api_page_no_readable_text": "Auf dieser Seite wurde kein lesbarer Text gefunden.",
+   "errors.api_password_is_required": "Gib dein Passwort ein.",
+   "errors.api_password_too_short": "Verwende ein Passwort mit mindestens 8 Zeichen.",
+diff --git a/frontend/public/locales/es.json b/frontend/public/locales/es.json
+index 11711f752b4e0d426624a0a43ea0dd134c2cb937..1a6a642d57696ebb267abb11d59eeab410948126 100644
+--- a/frontend/public/locales/es.json
++++ b/frontend/public/locales/es.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "No tienes permiso para hacer eso.",
+   "errors.api_not_workspace_member": "No eres miembro de este espacio de trabajo.",
+   "errors.api_page_index_out_of_range": "Ese número de página está fuera de rango.",
++  "errors.api_page_too_large_to_render": "Esa página es demasiado grande para renderizarla a esta escala. Elige una escala menor.",
+   "errors.api_page_no_readable_text": "No se encontró texto legible en esa página.",
+   "errors.api_password_is_required": "Introduce tu contraseña.",
+   "errors.api_password_too_short": "Usa una contraseña de al menos 8 caracteres.",
+diff --git a/frontend/public/locales/fr.json b/frontend/public/locales/fr.json
+index 96430aef33939c2529d3928dbfd8c3d2b4f3c065..d77c98c715e172464854528d9a9a58ce6cf4f65f 100644
+--- a/frontend/public/locales/fr.json
++++ b/frontend/public/locales/fr.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "Vous n'avez pas l'autorisation de faire cela.",
+   "errors.api_not_workspace_member": "Vous n'êtes pas membre de cet espace de travail.",
+   "errors.api_page_index_out_of_range": "Ce numéro de page est hors limites.",
++  "errors.api_page_too_large_to_render": "Cette page est trop grande pour être rendue à cette échelle. Choisissez une échelle plus petite.",
+   "errors.api_page_no_readable_text": "Aucun texte lisible n'a été trouvé sur cette page.",
+   "errors.api_password_is_required": "Saisissez votre mot de passe.",
+   "errors.api_password_too_short": "Utilisez un mot de passe d'au moins 8 caractères.",
+diff --git a/frontend/public/locales/hi.json b/frontend/public/locales/hi.json
+index 9dba5629d3ecd712d578ef2e1921fedc1a5bc5c9..bd8d1e17e81caabd51f814e8d5bd26eccc03053e 100644
+--- a/frontend/public/locales/hi.json
++++ b/frontend/public/locales/hi.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "आपके पास ऐसा करने की अनुमति नहीं है।",
+   "errors.api_not_workspace_member": "आप इस वर्कस्पेस के सदस्य नहीं हैं।",
+   "errors.api_page_index_out_of_range": "वह पृष्ठ संख्या सीमा से बाहर है।",
++  "errors.api_page_too_large_to_render": "वह पृष्ठ इस स्केल पर रेंडर करने के लिए बहुत बड़ा है। छोटा स्केल चुनें।",
+   "errors.api_page_no_readable_text": "उस पेज पर कोई पठनीय टेक्स्ट नहीं मिला।",
+   "errors.api_password_is_required": "अपना पासवर्ड दर्ज करें।",
+   "errors.api_password_too_short": "कम से कम 8 अक्षरों का पासवर्ड उपयोग करें।",
+diff --git a/frontend/public/locales/ja.json b/frontend/public/locales/ja.json
+index c82030b959db7ba64dc3c0844b77025bfc76c8b2..cf8a68cbfaee412943417d27845316c5ec32ece3 100644
+--- a/frontend/public/locales/ja.json
++++ b/frontend/public/locales/ja.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "この操作を行う権限がありません。",
+   "errors.api_not_workspace_member": "このワークスペースのメンバーではありません。",
+   "errors.api_page_index_out_of_range": "そのページ番号は範囲外です。",
++  "errors.api_page_too_large_to_render": "このページは大きすぎるため、この倍率ではレンダリングできません。小さい倍率を選択してください。",
+   "errors.api_page_no_readable_text": "そのページから読み取れるテキストが見つかりませんでした。",
+   "errors.api_password_is_required": "パスワードを入力してください。",
+   "errors.api_password_too_short": "8 文字以上のパスワードを使用してください。",
+diff --git a/frontend/public/locales/pt-br.json b/frontend/public/locales/pt-br.json
+index c0f754860f041572adbe47290ebc52f64082eb3c..d001a9c6d22298aca98968e07bc58b239ef74f45 100644
+--- a/frontend/public/locales/pt-br.json
++++ b/frontend/public/locales/pt-br.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "Você não tem permissão para fazer isso.",
+   "errors.api_not_workspace_member": "Você não é membro deste espaço de trabalho.",
+   "errors.api_page_index_out_of_range": "Esse número de página está fora do intervalo.",
++  "errors.api_page_too_large_to_render": "Essa página é grande demais para ser renderizada nesta escala. Escolha uma escala menor.",
+   "errors.api_page_no_readable_text": "Nenhum texto legível foi encontrado nessa página.",
+   "errors.api_password_is_required": "Informe sua senha.",
+   "errors.api_password_too_short": "Use uma senha com pelo menos 8 caracteres.",
+diff --git a/frontend/public/locales/zh-cn.json b/frontend/public/locales/zh-cn.json
+index 9ae7da872e8bb8cc8935a557b75df3929aa4faf5..b55613becd0ee6cacc95b08d9ecbc90a7c7628e5 100644
+--- a/frontend/public/locales/zh-cn.json
++++ b/frontend/public/locales/zh-cn.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "您没有执行该操作的权限。",
+   "errors.api_not_workspace_member": "您不是该工作区的成员。",
+   "errors.api_page_index_out_of_range": "该页码超出范围。",
++  "errors.api_page_too_large_to_render": "该页面过大，无法以此缩放比例渲染。请选择较小的缩放比例。",
+   "errors.api_page_no_readable_text": "该页面未找到可读文本。",
+   "errors.api_password_is_required": "请输入您的密码。",
+   "errors.api_password_too_short": "请使用至少 8 个字符的密码。",
+diff --git a/frontend/src/locales/en.json b/frontend/src/locales/en.json
+index 1d01fd233c3dcaf7bb10be24509241222f8559f6..1bae938d6d2ee85c832f9f8f9fb627101443697d 100644
+--- a/frontend/src/locales/en.json
++++ b/frontend/src/locales/en.json
+@@ -3260,6 +3260,7 @@
+   "errors.api_not_permitted": "You do not have permission to do that.",
+   "errors.api_not_workspace_member": "You are not a member of this workspace.",
+   "errors.api_page_index_out_of_range": "That page number is out of range.",
++  "errors.api_page_too_large_to_render": "That page is too large to render at this scale. Choose a smaller scale.",
+   "errors.api_page_no_readable_text": "No readable text was found on that page.",
+   "errors.api_password_is_required": "Enter your password.",
+   "errors.api_password_too_short": "Use a password of at least 8 characters.",

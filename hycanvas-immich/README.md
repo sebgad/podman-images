@@ -4,7 +4,8 @@
 panel in the editor. Every user connects their own Immich with their own API key in
 the settings; photos they place are copied into HyCanvas' uploads. Published as
 `docker.io/sebgad/hycanvas-immich`, tagged `0.4` and with the exact version, for
-example `v0.4.1-immich`.
+example `v0.4.1-immich`. It also fixes three security holes of the release, see
+[below](#security-fixes).
 
 The complete source is the upstream release named by the version, plus
 [patches/](patches/). Both are licensed under the
@@ -22,6 +23,29 @@ Everything else is upstream's. The keys are stored in one additional table,
 encrypted with `AI_SECRET`. The official image ignores that table, so switching back
 to `docker.io/hycanvas/hycanvas:0.4` works.
 
+## Security fixes
+
+[patches/security-fixes.patch](patches/security-fixes.patch) is independent of the
+Immich panel and closes three holes in v0.4.1:
+
+- **Account takeover without a login.** Without SMTP, password reset and sign-in links
+  could be read by anyone at `/api/v1/auth/dev/outbox` unless cookies were `Secure`.
+  That address now answers only with `DEV_OUTBOX=true`, and never with
+  `NODE_ENV=production`. Do not set it on a real instance.
+- **Viewers could become editors.** Everyone who could see a design could read its
+  share links, edit links included. Now only people who may share the design can.
+  Links from before may already be known: rotate edit links in the share dialog.
+- **Any user could crash the server** with a small crafted `.xlsx` or an oversized page.
+  Text extraction and server-side PNG, JPG and MP4 rendering now have limits. A page
+  over 150 megapixels at the requested scale is refused with an error.
+
+[patches/npm-updates.patch](patches/npm-updates.patch) raises the npm packages with known
+vulnerabilities in v0.4.1 (vite, ws, parse5, semver) to their fixed versions. When it no
+longer applies to a new release, delete it, run `npm audit` there, and if anything is
+left, make it anew: `npm audit fix --package-lock-only`, then
+`git diff --full-index --binary` into the file. vite is pinned twice in `package.json`
+and has to be raised by hand.
+
 ## Build
 
 `build.sh` takes the newest `v0.4.*` release, applies the patches, runs the
@@ -29,9 +53,10 @@ frontend and backend tests (without those that need a database) and builds the i
 fails, it exits non-zero and there is no new image. 3 GB of
 memory are enough for it, 1.4 GB are not; on a single fast core it takes 10 minutes.
 
-## When the patch no longer fits
+## When a patch no longer fits
 
-In a HyCanvas checkout, with the new release in place of `v0.4.2`:
+Shown for the Immich patch; `security-fixes.patch` works the same way, on a branch of
+its own. Drop it once upstream has fixed the holes. In a HyCanvas checkout, with the new release in place of `v0.4.2`:
 
 ```bash
 git clone https://github.com/hyscaler/HyCanvas.git && cd HyCanvas
@@ -43,4 +68,5 @@ git diff --full-index --binary v0.4.2 HEAD > ../podman-images/hycanvas-immich/pa
 ```
 
 A failing "covers every key in the base catalog" test means HyCanvas gained a
-language: add the `*immich*` texts to that file in `frontend/public/locales/`.
+language: add the `*immich*` texts and `errors.api_page_too_large_to_render` to that
+file in `frontend/public/locales/`.
