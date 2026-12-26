@@ -48,6 +48,15 @@ left, make it anew: `npm audit fix --package-lock-only`, then
 `git diff --full-index --binary` into the file. vite is pinned twice in `package.json`
 and has to be raised by hand.
 
+[patches/go-updates.patch](patches/go-updates.patch) does the same for the Go modules
+(golang.org/x/net, golang.org/x/crypto). When it no longer applies, delete it and check
+the trivy report of the new image. If it still lists Go modules, make the patch anew in
+`backend/`: `go get <module>@<fixed version>`, `go mod tidy`, then
+`git diff --full-index --binary` into the file.
+
+The runtime image is Alpine, not Debian 12 as upstream: Debian 12 ships ffmpeg 5.1 with
+hundreds of known vulnerabilities and no fixes for them.
+
 ## Build
 
 `build.sh` takes the newest `v0.4.*` release, applies the patches, runs the

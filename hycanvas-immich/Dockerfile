@@ -1,8 +1,8 @@
 # HyCanvas with the Immich connector: the upstream release named by
 # HYCANVAS_TAG plus patches/*.patch. Follows upstream's own Dockerfile; what
-# differs is the first stage, the tests before each build, the package upgrade
-# in the runtime stage, and that there is no HEALTHCHECK, which podman drops
-# from OCI images anyway.
+# differs is the first stage, the tests before each build, the runtime stage on
+# Alpine, and that there is no HEALTHCHECK, which podman drops from OCI images
+# anyway.
 
 # Needs the history, not a shallow clone: a three-way merge looks up the files
 # the patch was made from.
@@ -36,13 +36,14 @@ RUN CGO_ENABLED=0 go build -tags embed -trimpath \
         -ldflags "-s -w -X main.version=${HYCANVAS_TAG}-immich" \
         -o /out/hycanvas ./cmd/api
 
-FROM docker.io/library/debian:bookworm-slim AS runtime
+# Alpine instead of upstream's Debian 12, whose ffmpeg 5.1 has hundreds of known
+# vulnerabilities without a fix. The binary is static, so musl does not matter.
+# Video exports with text need a font for ffmpeg's "Sans"; Alpine installs none.
+FROM docker.io/library/alpine:3 AS runtime
 WORKDIR /app
-RUN apt-get update \
- && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
- && rm -rf /var/lib/apt/lists/*
-RUN useradd --uid 10001 --gid 0 --home-dir /app --no-create-home --shell /usr/sbin/nologin hycanvas \
+RUN apk upgrade --no-cache \
+ && apk add --no-cache ffmpeg font-dejavu ca-certificates
+RUN adduser -D -H -u 10001 -G root -h /app -s /sbin/nologin hycanvas \
  && mkdir -p /app/.data/storage \
  && chown -R 10001:0 /app \
  && chmod -R g=u /app
