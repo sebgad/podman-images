@@ -1,0 +1,3818 @@
+diff --git a/backend/cmd/api/main.go b/backend/cmd/api/main.go
+index 3694eae0db2a83b4f49d01eb0e08484a505628a3..d5ea412610bd57c7b1fcb7e453719b33027b6b3e 100644
+--- a/backend/cmd/api/main.go
++++ b/backend/cmd/api/main.go
+@@ -38,6 +38,7 @@ import (
+ 	"hycanvas/backend/internal/engagement"
+ 	"hycanvas/backend/internal/home"
+ 	"hycanvas/backend/internal/httpapi"
++	"hycanvas/backend/internal/immich"
+ 	"hycanvas/backend/internal/jobs"
+ 	"hycanvas/backend/internal/migrations"
+ 	"hycanvas/backend/internal/oidc"
+@@ -342,6 +343,13 @@ func main() {
+ 	templatesSvc := templates.NewService(pool, acct, templatesPersist{persist})
+ 	// Stock: embedded catalog search + favorites/recents + allowlisted proxy.
+ 	stockSvc := stock.NewService(pool)
++	// Immich: each user's own photo library, with their own encrypted API key.
++	// The address is the operator's; without IMMICH_URL the feature is off.
++	immichSvc, err := immich.NewService(pool, aiSecret, os.Getenv("IMMICH_URL"))
++	if err != nil {
++		logger.Error("invalid configuration", "err", err)
++		os.Exit(1)
++	}
+ 	// Bulk create / autofill: data merge over a template or design's fillable
+ 	// fields, producing one design per row (capped, synchronous).
+ 	bulkSvc := bulkcreate.NewService(persist, acct, templatesSvc)
+@@ -429,6 +437,7 @@ func main() {
+ 			Audience:      audienceSvc,
+ 			Templates:     templatesSvc,
+ 			Stock:         stockSvc,
++			Immich:        immichSvc,
+ 			OIDC:          oidcSvc,
+ 			Push:          pushSvc,
+ 			Jobs:          jobRegistry,
+diff --git a/backend/internal/httpapi/immich.go b/backend/internal/httpapi/immich.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..a991f5f6b5bd2281efd94a1dfe9650c5d5f793ab
+--- /dev/null
++++ b/backend/internal/httpapi/immich.go
+@@ -0,0 +1,157 @@
++package httpapi
++
++import (
++	"encoding/json"
++	"errors"
++	"net/http"
++
++	"github.com/go-chi/chi/v5"
++
++	"hycanvas/backend/internal/accounts"
++	"hycanvas/backend/internal/immich"
++	"hycanvas/backend/internal/uploads"
++)
++
++// mountImmich attaches the user's own Immich library: connecting it, browsing
++// it, and copying a photo into a workspace. Every route acts with the
++// signed-in user's key only.
++func mountImmich(api chi.Router, svc *immich.Service, up *uploads.Service, acct *accounts.Service) {
++	api.Group(func(r chi.Router) {
++		r.Use(requireAuth(acct))
++		r.Get("/me/immich", immichStatusHandler(svc))
++		r.Put("/me/immich", immichConnectHandler(svc))
++		r.Delete("/me/immich", immichDisconnectHandler(svc))
++		r.Get("/immich/photos", immichPhotosHandler(svc))
++		r.Get("/immich/albums", immichAlbumsHandler(svc))
++		r.Get("/immich/photos/{photoId}/thumb", immichThumbHandler(svc))
++		r.Post("/workspaces/{id}/assets/from-immich", immichImportHandler(svc, up, acct))
++	})
++}
++
++// immichProblem maps a failure to a status and a stable code. A key Immich
++// refuses is a 409, never a 401: the client reads 401 as its own session
++// having expired and would sign the user out of HyCanvas.
++func immichProblem(w http.ResponseWriter, r *http.Request, err error) {
++	switch {
++	case errors.Is(err, immich.ErrNotConfigured):
++		problemWithCode(w, r, http.StatusNotFound, "Not Found", "Immich is not set up on this server", "immich_not_configured")
++	case errors.Is(err, immich.ErrNotConnected):
++		problemWithCode(w, r, http.StatusConflict, "Conflict", "Immich is not connected", "immich_not_connected")
++	case errors.Is(err, immich.ErrKeyInvalid):
++		problemWithCode(w, r, http.StatusConflict, "Conflict", "Immich does not accept the API key", "immich_key_invalid")
++	case errors.Is(err, immich.ErrForbidden):
++		problemWithCode(w, r, http.StatusConflict, "Conflict", "the Immich API key is missing a permission", "immich_forbidden")
++	case errors.Is(err, immich.ErrUnreachable):
++		problemWithCode(w, r, http.StatusBadGateway, "Bad Gateway", "Immich is not responding", "immich_unreachable")
++	case errors.Is(err, immich.ErrNotFound):
++		problemWithCode(w, r, http.StatusNotFound, "Not Found", "not found in Immich", "immich_photo_not_found")
++	case errors.Is(err, immich.ErrUnsupportedImage):
++		problemWithCode(w, r, http.StatusUnprocessableEntity, "Unprocessable Entity", "this photo cannot be used in a design", "immich_photo_unsupported")
++	case errors.Is(err, immich.ErrBadRequest):
++		problemWithCode(w, r, http.StatusBadRequest, "Bad Request", "invalid body", "invalid_body")
++	default:
++		problemWithCode(w, r, http.StatusInternalServerError, "Internal Server Error", "the Immich request failed", "immich_failed")
++	}
++}
++
++// immichJSON answers with v, or with the problem err stands for.
++func immichJSON(w http.ResponseWriter, r *http.Request, v any, err error) {
++	if err != nil {
++		immichProblem(w, r, err)
++		return
++	}
++	writeJSON(w, http.StatusOK, v)
++}
++
++func immichStatusHandler(svc *immich.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		st, err := svc.Status(r.Context(), userFrom(r.Context()).ID)
++		immichJSON(w, r, st, err)
++	}
++}
++
++func immichConnectHandler(svc *immich.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		var body struct {
++			APIKey string `json:"apiKey"`
++		}
++		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
++			immichProblem(w, r, immich.ErrBadRequest)
++			return
++		}
++		st, err := svc.Connect(r.Context(), userFrom(r.Context()).ID, body.APIKey)
++		immichJSON(w, r, st, err)
++	}
++}
++
++func immichDisconnectHandler(svc *immich.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		if err := svc.Disconnect(r.Context(), userFrom(r.Context()).ID); err != nil {
++			immichProblem(w, r, err)
++			return
++		}
++		w.WriteHeader(http.StatusNoContent)
++	}
++}
++
++func immichPhotosHandler(svc *immich.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		q := r.URL.Query()
++		page, err := svc.Photos(r.Context(), userFrom(r.Context()).ID, immich.PhotoQuery{
++			Text: q.Get("q"), AlbumID: q.Get("albumId"), Next: q.Get("next"),
++		})
++		immichJSON(w, r, page, err)
++	}
++}
++
++func immichAlbumsHandler(svc *immich.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		albums, err := svc.Albums(r.Context(), userFrom(r.Context()).ID)
++		immichJSON(w, r, albums, err)
++	}
++}
++
++func immichThumbHandler(svc *immich.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		data, mime, err := svc.Thumbnail(r.Context(), userFrom(r.Context()).ID, chi.URLParam(r, "photoId"))
++		if err != nil {
++			immichProblem(w, r, err)
++			return
++		}
++		w.Header().Set("Content-Type", mime)
++		setUntrustedContentHeaders(w)
++		// Private: a shared cache must not hand one user's photo to another.
++		w.Header().Set("Cache-Control", "private, max-age=86400")
++		_, _ = w.Write(data)
++	}
++}
++
++// immichImportHandler copies a photo into the workspace's uploads, so the
++// design does not depend on Immich afterwards.
++func immichImportHandler(svc *immich.Service, up *uploads.Service, acct *accounts.Service) http.HandlerFunc {
++	return func(w http.ResponseWriter, r *http.Request) {
++		var body struct {
++			PhotoID string `json:"photoId"`
++		}
++		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
++			immichProblem(w, r, immich.ErrBadRequest)
++			return
++		}
++		userID, workspaceID := userFrom(r.Context()).ID, chi.URLParam(r, "id")
++		if err := acct.AssertMember(r.Context(), userID, workspaceID, "member"); err != nil {
++			uploadsProblem(w, r, uploads.ErrForbidden)
++			return
++		}
++		data, name, err := svc.Download(r.Context(), userID, body.PhotoID)
++		if err != nil {
++			immichProblem(w, r, err)
++			return
++		}
++		asset, err := up.StoreImage(r.Context(), userID, workspaceID, name, data)
++		if err != nil {
++			uploadsProblem(w, r, err)
++			return
++		}
++		writeJSON(w, http.StatusCreated, asset)
++	}
++}
+diff --git a/backend/internal/httpapi/immich_test.go b/backend/internal/httpapi/immich_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..3662465b051fbea2d6cc2e8ada8a454cd7a0b110
+--- /dev/null
++++ b/backend/internal/httpapi/immich_test.go
+@@ -0,0 +1,286 @@
++package httpapi
++
++import (
++	"bytes"
++	"context"
++	"encoding/binary"
++	"encoding/json"
++	"errors"
++	"fmt"
++	"image"
++	"image/jpeg"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"strings"
++	"sync"
++	"testing"
++
++	"github.com/go-chi/chi/v5"
++	"github.com/google/uuid"
++	"github.com/jackc/pgx/v5"
++
++	"hycanvas/backend/internal/accounts"
++	"hycanvas/backend/internal/immich"
++	"hycanvas/backend/internal/storage"
++	"hycanvas/backend/internal/uploads"
++)
++
++const immichPhotoID = "0b7a3a52-5d1e-4c0e-9f57-0a1c5e1f0001"
++
++// immichJPEG is a small photo carrying a location.
++func immichJPEG(t *testing.T) []byte {
++	t.Helper()
++	var buf bytes.Buffer
++	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 8, 8)), nil); err != nil {
++		t.Fatal(err)
++	}
++	seg := append([]byte("Exif\x00\x00"), "GPS-SECRET"...)
++	out := append([]byte{0xFF, 0xD8, 0xFF, 0xE1}, binary.BigEndian.AppendUint16(nil, uint16(len(seg)+2))...)
++	return append(append(out, seg...), buf.Bytes()[2:]...)
++}
++
++type immichStub struct {
++	*httptest.Server
++	mu    sync.Mutex
++	calls []string
++}
++
++func (s *immichStub) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.calls) }
++
++func newImmichStub(t *testing.T) *immichStub {
++	photo := immichJPEG(t)
++	s := &immichStub{}
++	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		s.mu.Lock()
++		s.calls = append(s.calls, r.URL.Path)
++		s.mu.Unlock()
++		switch r.URL.Path {
++		case "/api/api-keys/me":
++			_, _ = io.WriteString(w, `{"permissions":["all"]}`)
++		case "/api/search/metadata":
++			_, _ = io.WriteString(w, `{"assets":{"items":[{"id":"`+immichPhotoID+`","originalFileName":"a.jpg","localDateTime":"2026-12-24T18:00:00.000Z"}],"nextCursor":"abc"}}`)
++		case "/api/albums":
++			_, _ = io.WriteString(w, `[]`)
++		case "/api/assets/" + immichPhotoID:
++			_, _ = io.WriteString(w, `{"type":"IMAGE","originalMimeType":"image/jpeg","originalFileName":"a.jpg"}`)
++		case "/api/assets/" + immichPhotoID + "/original", "/api/assets/" + immichPhotoID + "/thumbnail":
++			w.Header().Set("content-type", "image/jpeg")
++			_, _ = w.Write(photo)
++		default:
++			w.WriteHeader(http.StatusNotFound)
++		}
++	}))
++	t.Cleanup(s.Close)
++	return s
++}
++
++func immichServer(t *testing.T, svc *immich.Service, up *uploads.Service, acct *accounts.Service) *httptest.Server {
++	t.Helper()
++	r := chi.NewRouter()
++	r.Route("/api/v1", func(api chi.Router) { mountImmich(api, svc, up, acct) })
++	srv := httptest.NewServer(r)
++	t.Cleanup(srv.Close)
++	return srv
++}
++
++func immichCall(t *testing.T, srv *httptest.Server, method, path, token, body string) (*http.Response, []byte) {
++	t.Helper()
++	req, err := http.NewRequest(method, srv.URL+"/api/v1"+path, strings.NewReader(body))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if token != "" {
++		req.Header.Set("Authorization", "Bearer "+token)
++	}
++	res, err := http.DefaultClient.Do(req)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer res.Body.Close()
++	data, _ := io.ReadAll(res.Body)
++	return res, data
++}
++
++var immichRoutes = []string{
++	"GET /me/immich", "PUT /me/immich", "DELETE /me/immich", "GET /immich/photos", "GET /immich/albums",
++	"GET /immich/photos/" + immichPhotoID + "/thumb", "POST /workspaces/w/assets/from-immich",
++}
++
++func TestImmichRoutes_RequireLogin(t *testing.T) {
++	svc, _ := immich.NewService(nil, "s", "https://immich.invalid")
++	srv := immichServer(t, svc, nil, accounts.NewService(nil, "test-jwt-secret"))
++	for _, route := range immichRoutes {
++		method, path, _ := strings.Cut(route, " ")
++		if res, _ := immichCall(t, srv, method, path, "", "{}"); res.StatusCode != http.StatusUnauthorized {
++			t.Errorf("%s without a session: %d, want 401", route, res.StatusCode)
++		}
++	}
++}
++
++func TestImmichRoutes_RefuseHyCanvasAPIKeys(t *testing.T) {
++	for _, route := range immichRoutes {
++		method, path, _ := strings.Cut(route, " ")
++		if _, _, open := matchAPIKeyRoute(method, "/api/v1"+path); open {
++			t.Errorf("%s is open to hyk_ keys, which would hand out a user's photos", route)
++		}
++	}
++}
++
++func TestImmichProblem_NeverAnswers401(t *testing.T) {
++	for err, want := range map[error]string{
++		immich.ErrNotConfigured:    "404 immich_not_configured",
++		immich.ErrNotConnected:     "409 immich_not_connected",
++		immich.ErrKeyInvalid:       "409 immich_key_invalid",
++		immich.ErrForbidden:        "409 immich_forbidden",
++		immich.ErrUnreachable:      "502 immich_unreachable",
++		immich.ErrNotFound:         "404 immich_photo_not_found",
++		immich.ErrBadRequest:       "400 invalid_body",
++		immich.ErrUnsupportedImage: "422 immich_photo_unsupported",
++		errors.New("db is down"):   "500 immich_failed",
++	} {
++		w := httptest.NewRecorder()
++		immichProblem(w, httptest.NewRequest("GET", "/", nil), fmt.Errorf("wrapped: %w", err))
++		var body struct{ Code, Detail string }
++		_ = json.Unmarshal(w.Body.Bytes(), &body)
++		if got := fmt.Sprintf("%d %s", w.Code, body.Code); got != want {
++			t.Errorf("%v: %s, want %s", err, got, want)
++		}
++		if strings.Contains(body.Detail, "db is down") {
++			t.Error("an internal error reached the client")
++		}
++	}
++}
++
++type immichFixture struct {
++	srv       *httptest.Server
++	stub      *immichStub
++	ws, other string
++	token     string
++	up        *uploads.Service
++}
++
++func (f immichFixture) storedBytes(t *testing.T, id string) []byte {
++	t.Helper()
++	data, _, err := f.up.Content(context.Background(), id)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return data
++}
++
++func newImmichFixture(t *testing.T) immichFixture {
++	t.Helper()
++	dsn := os.Getenv("DATABASE_URL")
++	if dsn == "" {
++		t.Skip("DATABASE_URL not set; skipping DB integration test")
++	}
++	ctx := context.Background()
++	conn, err := pgx.Connect(ctx, stripSchemaParam(dsn))
++	if err != nil {
++		t.Fatalf("connect: %v", err)
++	}
++	t.Cleanup(func() { _ = conn.Close(ctx) })
++	tx, err := conn.Begin(ctx)
++	if err != nil {
++		t.Fatalf("begin: %v", err)
++	}
++	t.Cleanup(func() { _ = tx.Rollback(ctx) })
++	acct := accounts.NewService(tx, "test-jwt-secret")
++	_, ws, tokens, err := acct.Signup(ctx, "immich-http+"+uuid.NewString()+"@example.com", "a-strong-password", "Me")
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, foreign, _, err := acct.Signup(ctx, "immich-http+"+uuid.NewString()+"@example.com", "a-strong-password", "Other")
++	if err != nil {
++		t.Fatal(err)
++	}
++	store, err := storage.NewLocal(t.TempDir())
++	if err != nil {
++		t.Fatal(err)
++	}
++	stub := newImmichStub(t)
++	svc, err := immich.NewService(tx, "secret", stub.URL)
++	if err != nil {
++		t.Fatal(err)
++	}
++	up := uploads.NewService(tx, store, acct)
++	f := immichFixture{srv: immichServer(t, svc, up, acct), up: up, stub: stub, ws: ws.ID, other: foreign.ID, token: tokens.Access}
++	if res, body := immichCall(t, f.srv, "PUT", "/me/immich", f.token, `{"apiKey":"the-users-key"}`); res.StatusCode != 200 || !strings.Contains(string(body), `"connected":true`) {
++		t.Fatalf("connect: %d %s", res.StatusCode, body)
++	}
++	return f
++}
++
++func TestImmichBrowse_DB(t *testing.T) {
++	f := newImmichFixture(t)
++	res, body := immichCall(t, f.srv, "GET", "/immich/photos", f.token, "")
++	if want := `{"items":[{"id":"` + immichPhotoID + `","filename":"a.jpg","takenAt":"2026-12-24T18:00:00.000Z"}],"next":"c:abc"}`; res.StatusCode != 200 || strings.TrimSpace(string(body)) != want {
++		t.Errorf("photos: %d %s", res.StatusCode, body)
++	}
++	if res, body := immichCall(t, f.srv, "GET", "/immich/albums", f.token, ""); res.StatusCode != 200 || strings.TrimSpace(string(body)) != "[]" {
++		t.Errorf("albums: %d %s", res.StatusCode, body)
++	}
++	if _, body := immichCall(t, f.srv, "GET", "/me/immich", f.token, ""); strings.Contains(string(body), "the-users-key") {
++		t.Error("the key came back to the browser")
++	}
++	if res, _ := immichCall(t, f.srv, "DELETE", "/me/immich", f.token, ""); res.StatusCode != http.StatusNoContent {
++		t.Errorf("disconnect: %d", res.StatusCode)
++	}
++	if res, _ := immichCall(t, f.srv, "GET", "/immich/photos", f.token, ""); res.StatusCode != http.StatusConflict {
++		t.Errorf("photos after disconnect: %d, want 409", res.StatusCode)
++	}
++}
++
++func TestImmichThumb_IsPrivatelyCached_DB(t *testing.T) {
++	f := newImmichFixture(t)
++	res, body := immichCall(t, f.srv, "GET", "/immich/photos/"+immichPhotoID+"/thumb", f.token, "")
++	if res.StatusCode != 200 || len(body) == 0 {
++		t.Fatalf("%d, %d bytes", res.StatusCode, len(body))
++	}
++	for header, want := range map[string]string{
++		"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff", "Content-Type": "image/jpeg",
++	} {
++		if got := res.Header.Get(header); got != want {
++			t.Errorf("%s = %q, want %q", header, got, want)
++		}
++	}
++	if res.Header.Get("Content-Security-Policy") == "" {
++		t.Error("foreign content is served without the untrusted-content policy")
++	}
++}
++
++func TestFromImmich_ChecksMembershipBeforeDownloading_DB(t *testing.T) {
++	f := newImmichFixture(t)
++	before := f.stub.count()
++	res, _ := immichCall(t, f.srv, "POST", "/workspaces/"+f.other+"/assets/from-immich", f.token, `{"photoId":"`+immichPhotoID+`"}`)
++	if res.StatusCode != http.StatusForbidden {
++		t.Errorf("status %d, want 403", res.StatusCode)
++	}
++	if f.stub.count() != before {
++		t.Error("the photo was fetched for a workspace the user is not in")
++	}
++}
++
++func TestFromImmich_StoresCleanCopy_DB(t *testing.T) {
++	f := newImmichFixture(t)
++	res, body := immichCall(t, f.srv, "POST", "/workspaces/"+f.ws+"/assets/from-immich", f.token, `{"photoId":"`+immichPhotoID+`"}`)
++	if res.StatusCode != http.StatusCreated {
++		t.Fatalf("%d %s", res.StatusCode, body)
++	}
++	var asset struct{ ID, URL, Filename string }
++	if err := json.Unmarshal(body, &asset); err != nil || asset.ID == "" || asset.Filename != "a.jpg" {
++		t.Fatalf("asset %+v, %v", asset, err)
++	}
++	stored := f.storedBytes(t, asset.ID)
++	if bytes.Contains(stored, []byte("GPS-SECRET")) {
++		t.Fatal("the stored copy still carries the location")
++	}
++	if _, err := jpeg.Decode(bytes.NewReader(stored)); err != nil {
++		t.Fatalf("stored copy: %v", err)
++	}
++	if res, _ := immichCall(t, f.srv, "POST", "/workspaces/"+f.ws+"/assets/from-immich", f.token, `{}`); res.StatusCode != http.StatusBadRequest {
++		t.Errorf("no photo id: %d, want 400", res.StatusCode)
++	}
++}
+diff --git a/backend/internal/httpapi/server.go b/backend/internal/httpapi/server.go
+index 0d7c64ba598dfa74ede0b1b376371b02e6c75871..065420174ea2c7e7841ed1b636e1b8c4949cfbf4 100644
+--- a/backend/internal/httpapi/server.go
++++ b/backend/internal/httpapi/server.go
+@@ -29,6 +29,7 @@ import (
+ 	"hycanvas/backend/internal/convert"
+ 	"hycanvas/backend/internal/engagement"
+ 	"hycanvas/backend/internal/home"
++	"hycanvas/backend/internal/immich"
+ 	"hycanvas/backend/internal/jobs"
+ 	"hycanvas/backend/internal/oidc"
+ 	"hycanvas/backend/internal/persistence"
+@@ -66,6 +67,7 @@ type Deps struct {
+ 	Audience      *audience.Service
+ 	Templates     *templates.Service
+ 	Stock         *stock.Service
++	Immich        *immich.Service
+ 	OIDC          *oidc.Service
+ 	Push          *push.Service
+ 	Jobs          *jobs.Registry
+@@ -229,6 +231,9 @@ func NewRouter(d Deps) http.Handler {
+ 		if d.Accounts != nil && d.Stock != nil {
+ 			mountStock(api, d.Stock, d.Accounts)
+ 		}
++		if d.Accounts != nil && d.Uploads != nil && d.Immich != nil {
++			mountImmich(api, d.Immich, d.Uploads, d.Accounts)
++		}
+ 		if d.Accounts != nil && d.Push != nil {
+ 			mountPush(api, d.Push, d.Accounts)
+ 		}
+diff --git a/backend/internal/immich/client.go b/backend/internal/immich/client.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..c8b9cea5aeecb4382a551e3311c55ef87d40b572
+--- /dev/null
++++ b/backend/internal/immich/client.go
+@@ -0,0 +1,354 @@
++package immich
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"net/url"
++	"path"
++	"regexp"
++	"strconv"
++	"strings"
++	"time"
++)
++
++// What can go wrong, in terms a user can act on. None of them ever carries
++// Immich's own message or the request, either of which could hold the key.
++var (
++	ErrNotConfigured = errors.New("immich is not configured")
++	ErrNotConnected  = errors.New("immich is not connected")
++	ErrKeyInvalid    = errors.New("immich refused the api key")
++	ErrForbidden     = errors.New("the immich api key lacks a permission")
++	ErrUnreachable   = errors.New("immich did not answer")
++	ErrNotFound      = errors.New("not found in immich")
++	ErrBadRequest    = errors.New("invalid immich request")
++)
++
++var errTooLarge = errors.New("immich answer too large")
++
++const (
++	pageSize      = 60
++	maxListBytes  = 5 << 20
++	maxPhotoBytes = 25 << 20 // what HyCanvas accepts for an imported picture
++	listTimeout   = 15 * time.Second
++	photoTimeout  = 60 * time.Second
++)
++
++// Photo is one picture in a list.
++type Photo struct {
++	ID       string `json:"id"`
++	Filename string `json:"filename"`
++	TakenAt  string `json:"takenAt"` // local time at the place it was taken
++}
++
++// PhotoPage is one page of photos; Next is opaque and empty on the last page.
++type PhotoPage struct {
++	Items []Photo `json:"items"`
++	Next  string  `json:"next,omitempty"`
++}
++
++// Album is an album the user owns or that is shared with them.
++type Album struct {
++	ID      string `json:"id"`
++	Name    string `json:"name"`
++	Count   int    `json:"count"`
++	CoverID string `json:"coverId,omitempty"`
++	Shared  bool   `json:"shared"`
++}
++
++// PhotoQuery selects photos: by description, by album, or simply the newest.
++type PhotoQuery struct{ Text, AlbumID, Next string }
++
++var uuidRe = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
++
++// client speaks Immich's API. It holds no key; every call brings its own.
++type client struct {
++	base string
++	http *http.Client
++}
++
++func newClient(base string) *client {
++	return &client{
++		base: strings.TrimRight(base, "/"),
++		// A redirect would carry the key to wherever it points.
++		http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
++	}
++}
++
++// do performs one call and returns the body of a 2xx answer.
++func (c *client) do(ctx context.Context, key, method, call string, body any, limit int64, timeout time.Duration) ([]byte, string, error) {
++	ctx, cancel := context.WithTimeout(ctx, timeout)
++	defer cancel()
++	var payload io.Reader
++	if body != nil {
++		raw, err := json.Marshal(body)
++		if err != nil {
++			return nil, "", ErrBadRequest
++		}
++		payload = bytes.NewReader(raw)
++	}
++	req, err := http.NewRequestWithContext(ctx, method, c.base+"/api"+call, payload)
++	if err != nil {
++		return nil, "", ErrBadRequest
++	}
++	req.Header.Set("x-api-key", key)
++	if body != nil {
++		req.Header.Set("content-type", "application/json")
++	}
++	res, err := c.http.Do(req)
++	if err != nil {
++		return nil, "", ErrUnreachable
++	}
++	defer res.Body.Close()
++	switch {
++	case res.StatusCode == http.StatusUnauthorized:
++		return nil, "", ErrKeyInvalid
++	case res.StatusCode == http.StatusForbidden:
++		return nil, "", ErrForbidden
++	case res.StatusCode == http.StatusBadRequest, res.StatusCode == http.StatusNotFound:
++		return nil, "", ErrNotFound
++	case res.StatusCode < 200 || res.StatusCode > 299:
++		return nil, "", ErrUnreachable
++	}
++	if res.ContentLength > limit {
++		return nil, "", errTooLarge
++	}
++	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
++	if err != nil {
++		return nil, "", ErrUnreachable
++	}
++	if int64(len(data)) > limit {
++		return nil, "", errTooLarge
++	}
++	return data, strings.ToLower(res.Header.Get("content-type")), nil
++}
++
++func (c *client) list(ctx context.Context, key, method, call string, body, out any) error {
++	data, _, err := c.do(ctx, key, method, call, body, maxListBytes, listTimeout)
++	if err != nil {
++		return err
++	}
++	if json.Unmarshal(data, out) != nil {
++		return ErrUnreachable
++	}
++	return nil
++}
++
++// permissions returns what the key may do.
++func (c *client) permissions(ctx context.Context, key string) ([]string, error) {
++	var out struct {
++		Permissions []string `json:"permissions"`
++	}
++	err := c.list(ctx, key, http.MethodGet, "/api-keys/me", nil, &out)
++	return out.Permissions, err
++}
++
++type equals struct {
++	Eq string `json:"eq"`
++}
++
++type anyOf struct {
++	Any []string `json:"any"`
++}
++
++// isNull is a filter for "has no value"; it always marshals to {"eq":null}.
++type isNull struct {
++	Eq *struct{} `json:"eq"`
++}
++
++type searchFilter struct {
++	Type       equals `json:"type"`
++	Visibility equals `json:"visibility"`
++	TrashedAt  isNull `json:"trashedAt"` // a filter includes the trash unless told otherwise
++	AlbumIDs   *anyOf `json:"albumIds,omitempty"`
++}
++
++type searchOrder struct {
++	Field     string `json:"field"`
++	Direction string `json:"direction"`
++}
++
++type listRequest struct {
++	Size    int          `json:"size"`
++	Cursor  string       `json:"cursor,omitempty"`
++	OrderBy searchOrder  `json:"orderBy"`
++	Filter  searchFilter `json:"filter"`
++}
++
++// smartRequest uses the flat fields Immich has marked as deprecated: in
++// version 3 they are the only way to page through a smart search, and Immich
++// refuses a request that mixes them with a filter. They leave out the trash.
++type smartRequest struct {
++	Query      string   `json:"query"`
++	Size       int      `json:"size"`
++	Page       int      `json:"page"`
++	Type       string   `json:"type"`
++	Visibility string   `json:"visibility"`
++	AlbumIDs   []string `json:"albumIds,omitempty"`
++}
++
++// photos lists the newest photos or an album with a cursor, and searches by
++// page number; Next says which one it is.
++func (c *client) photos(ctx context.Context, key string, q PhotoQuery) (PhotoPage, error) {
++	var albums []string
++	if q.AlbumID != "" {
++		if !uuidRe.MatchString(q.AlbumID) {
++			return PhotoPage{}, ErrBadRequest
++		}
++		albums = []string{q.AlbumID}
++	}
++	var call string
++	var body any
++	text := strings.TrimSpace(q.Text)
++	if text != "" {
++		req := smartRequest{Query: text, Size: pageSize, Page: 1, Type: "IMAGE", Visibility: "timeline", AlbumIDs: albums}
++		if q.Next != "" {
++			n, err := strconv.Atoi(strings.TrimPrefix(q.Next, "p:"))
++			if err != nil || n < 1 || !strings.HasPrefix(q.Next, "p:") {
++				return PhotoPage{}, ErrBadRequest
++			}
++			req.Page = n
++		}
++		call, body = "/search/smart", req
++	} else {
++		req := listRequest{
++			Size:    pageSize,
++			OrderBy: searchOrder{Field: "localDateTime", Direction: "desc"},
++			Filter:  searchFilter{Type: equals{"IMAGE"}, Visibility: equals{"timeline"}},
++		}
++		if albums != nil {
++			req.Filter.AlbumIDs = &anyOf{albums}
++		}
++		if q.Next != "" {
++			cursor, ok := strings.CutPrefix(q.Next, "c:")
++			if !ok || cursor == "" {
++				return PhotoPage{}, ErrBadRequest
++			}
++			req.Cursor = cursor
++		}
++		call, body = "/search/metadata", req
++	}
++	var out struct {
++		Assets struct {
++			Items []struct {
++				ID       string `json:"id"`
++				Filename string `json:"originalFileName"`
++				TakenAt  string `json:"localDateTime"`
++			} `json:"items"`
++			NextCursor string `json:"nextCursor"`
++			NextPage   string `json:"nextPage"`
++		} `json:"assets"`
++	}
++	if err := c.list(ctx, key, http.MethodPost, call, body, &out); err != nil {
++		if errors.Is(err, ErrNotFound) && q.AlbumID == "" {
++			return PhotoPage{}, ErrUnreachable // a refused search, not a missing photo
++		}
++		return PhotoPage{}, err
++	}
++	page := PhotoPage{Items: make([]Photo, 0, len(out.Assets.Items))}
++	for _, a := range out.Assets.Items {
++		page.Items = append(page.Items, Photo{ID: a.ID, Filename: a.Filename, TakenAt: a.TakenAt})
++	}
++	switch {
++	case text != "" && out.Assets.NextPage != "":
++		page.Next = "p:" + out.Assets.NextPage
++	case text == "" && out.Assets.NextCursor != "":
++		page.Next = "c:" + out.Assets.NextCursor
++	}
++	return page, nil
++}
++
++func (c *client) albums(ctx context.Context, key string) ([]Album, error) {
++	var out []struct {
++		ID      string `json:"id"`
++		Name    string `json:"albumName"`
++		Count   int    `json:"assetCount"`
++		CoverID string `json:"albumThumbnailAssetId"`
++		Shared  bool   `json:"shared"`
++	}
++	if err := c.list(ctx, key, http.MethodGet, "/albums", nil, &out); err != nil {
++		return nil, err
++	}
++	albums := make([]Album, 0, len(out))
++	for _, a := range out {
++		albums = append(albums, Album(a))
++	}
++	return albums, nil
++}
++
++// rendition fetches one of the pictures Immich made from a photo.
++func (c *client) rendition(ctx context.Context, key, id, size string, limit int64, timeout time.Duration) ([]byte, string, error) {
++	if !uuidRe.MatchString(id) {
++		return nil, "", ErrBadRequest
++	}
++	q := url.Values{"size": {size}, "edited": {"true"}}
++	data, mime, err := c.do(ctx, key, http.MethodGet, "/assets/"+id+"/thumbnail?"+q.Encode(), nil, limit, timeout)
++	if err == nil && !strings.HasPrefix(mime, "image/") {
++		return nil, "", ErrUnreachable
++	}
++	return data, mime, err
++}
++
++func (c *client) thumbnail(ctx context.Context, key, id string) ([]byte, string, error) {
++	return c.rendition(ctx, key, id, "thumbnail", maxListBytes, listTimeout)
++}
++
++// webFormats are the originals every browser shows and StripMetadata cleans.
++var webFormats = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true}
++
++// download returns a cleaned copy of a photo: the original where possible,
++// otherwise the preview Immich made of it.
++func (c *client) download(ctx context.Context, key, id string) ([]byte, string, error) {
++	if !uuidRe.MatchString(id) {
++		return nil, "", ErrBadRequest
++	}
++	var asset struct {
++		Type     string `json:"type"`
++		Mime     string `json:"originalMimeType"`
++		Filename string `json:"originalFileName"`
++	}
++	if err := c.list(ctx, key, http.MethodGet, "/assets/"+id, nil, &asset); err != nil {
++		return nil, "", err
++	}
++	if asset.Type != "IMAGE" {
++		return nil, "", ErrUnsupportedImage
++	}
++	if webFormats[strings.ToLower(asset.Mime)] {
++		data, _, err := c.do(ctx, key, http.MethodGet, "/assets/"+id+"/original?edited=true", nil, maxPhotoBytes, photoTimeout)
++		if err == nil {
++			data, err = StripMetadata(data)
++		}
++		if err == nil {
++			return data, asset.Filename, nil
++		}
++		if !errors.Is(err, errTooLarge) && !errors.Is(err, ErrUnsupportedImage) {
++			return nil, "", err
++		}
++	}
++	data, _, err := c.rendition(ctx, key, id, "preview", maxPhotoBytes, photoTimeout)
++	if err == nil {
++		data, err = StripMetadata(data)
++	}
++	if errors.Is(err, errTooLarge) {
++		err = ErrUnsupportedImage
++	}
++	if err != nil {
++		return nil, "", err
++	}
++	// The preview has a format of its own, so IMG_1.HEIC must not keep its name.
++	name := strings.TrimSuffix(asset.Filename, path.Ext(asset.Filename))
++	return data, name + extension(data), nil
++}
++
++func extension(data []byte) string {
++	switch {
++	case bytes.HasPrefix(data, []byte{0xFF, 0xD8}):
++		return ".jpg"
++	case bytes.HasPrefix(data, pngSignature):
++		return ".png"
++	}
++	return ".webp"
++}
+diff --git a/backend/internal/immich/client_test.go b/backend/internal/immich/client_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..fce1880a40177a58a802dd82dbb68ab9465c45bc
+--- /dev/null
++++ b/backend/internal/immich/client_test.go
+@@ -0,0 +1,342 @@
++package immich
++
++import (
++	"bytes"
++	"context"
++	"encoding/json"
++	"errors"
++	"io"
++	"net/http"
++	"net/http/httptest"
++	"reflect"
++	"strings"
++	"sync"
++	"testing"
++)
++
++const (
++	photoID = "0b7a3a52-5d1e-4c0e-9f57-0a1c5e1f0001"
++	albumID = "0b7a3a52-5d1e-4c0e-9f57-0a1c5e1f0002"
++	testKey = "immich-test-key-do-not-leak"
++)
++
++type seenRequest struct{ call, key, body string }
++
++// fakeImmich answers from a table of "METHOD /path?query" and records calls.
++type fakeImmich struct {
++	*httptest.Server
++	mu      sync.Mutex
++	seen    []seenRequest
++	answers map[string]http.HandlerFunc
++}
++
++func newFakeImmich(t *testing.T) *fakeImmich {
++	f := &fakeImmich{answers: map[string]http.HandlerFunc{}}
++	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		body, _ := io.ReadAll(r.Body)
++		call := r.Method + " " + r.URL.RequestURI()
++		f.mu.Lock()
++		f.seen = append(f.seen, seenRequest{call, r.Header.Get("x-api-key"), string(body)})
++		h := f.answers[call]
++		f.mu.Unlock()
++		if strings.HasPrefix(r.URL.Path, "/api/search/") && mixesSearchShapes(body) {
++			w.WriteHeader(http.StatusBadRequest)
++			return
++		}
++		if h == nil {
++			t.Errorf("unexpected call %s", call)
++			w.WriteHeader(http.StatusTeapot)
++			return
++		}
++		h(w, r)
++	}))
++	t.Cleanup(f.Close)
++	return f
++}
++
++// mixesSearchShapes tells whether Immich would refuse a search: since 3.2 the
++// new fields must not appear together with the flat ones they replace.
++func mixesSearchShapes(body []byte) bool {
++	var fields map[string]any
++	_ = json.Unmarshal(body, &fields)
++	has := func(names ...string) bool {
++		for _, n := range names {
++			if _, ok := fields[n]; ok {
++				return true
++			}
++		}
++		return false
++	}
++	return has("filter", "orderBy", "cursor") && has("page", "type", "visibility", "albumIds", "order")
++}
++
++func (f *fakeImmich) calls() []string {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	out := []string{}
++	for _, s := range f.seen {
++		out = append(out, s.call)
++	}
++	return out
++}
++
++func answer(status int, contentType string, body []byte) http.HandlerFunc {
++	return func(w http.ResponseWriter, _ *http.Request) {
++		w.Header().Set("content-type", contentType)
++		w.WriteHeader(status)
++		_, _ = w.Write(body)
++	}
++}
++
++func answerJSON(body string) http.HandlerFunc { return answer(200, "application/json", []byte(body)) }
++
++const (
++	callMetadata  = "POST /api/search/metadata"
++	callSmart     = "POST /api/search/smart"
++	callDetails   = "GET /api/assets/" + photoID
++	callOriginal  = "GET /api/assets/" + photoID + "/original?edited=true"
++	callPreview   = "GET /api/assets/" + photoID + "/thumbnail?edited=true&size=preview"
++	callThumbnail = "GET /api/assets/" + photoID + "/thumbnail?edited=true&size=thumbnail"
++	onePhoto      = `{"assets":{"items":[{"id":"` + photoID + `","originalFileName":"IMG_1.jpg","localDateTime":"2026-12-24T18:00:00.000Z"}],"nextCursor":"abc","nextPage":"2"}}`
++)
++
++func assertJSON(t *testing.T, got, want string) {
++	t.Helper()
++	var g, w any
++	if err := json.Unmarshal([]byte(got), &g); err != nil {
++		t.Fatalf("body %q: %v", got, err)
++	}
++	if err := json.Unmarshal([]byte(want), &w); err != nil {
++		t.Fatal(err)
++	}
++	if !reflect.DeepEqual(g, w) {
++		t.Fatalf("request body\n got %s\nwant %s", got, want)
++	}
++}
++
++func TestPhotos_RecentUsesFilterAndCursor(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers[callMetadata] = answerJSON(onePhoto)
++	c := newClient(f.URL)
++	page, err := c.photos(context.Background(), testKey, PhotoQuery{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	want := PhotoPage{Items: []Photo{{ID: photoID, Filename: "IMG_1.jpg", TakenAt: "2026-12-24T18:00:00.000Z"}}, Next: "c:abc"}
++	if !reflect.DeepEqual(page, want) {
++		t.Fatalf("page = %+v, want %+v", page, want)
++	}
++	assertJSON(t, f.seen[0].body, `{"size":60,"orderBy":{"field":"localDateTime","direction":"desc"},"filter":{"type":{"eq":"IMAGE"},"visibility":{"eq":"timeline"},"trashedAt":{"eq":null}}}`)
++	if f.seen[0].key != testKey {
++		t.Fatal("the user's key was not sent")
++	}
++
++	if _, err := c.photos(context.Background(), testKey, PhotoQuery{AlbumID: albumID, Next: page.Next}); err != nil {
++		t.Fatal(err)
++	}
++	assertJSON(t, f.seen[1].body, `{"size":60,"cursor":"abc","orderBy":{"field":"localDateTime","direction":"desc"},"filter":{"type":{"eq":"IMAGE"},"visibility":{"eq":"timeline"},"trashedAt":{"eq":null},"albumIds":{"any":["`+albumID+`"]}}}`)
++}
++
++func TestPhotos_SearchPagesByNumber(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers[callSmart] = answerJSON(onePhoto)
++	c := newClient(f.URL)
++	page, err := c.photos(context.Background(), testKey, PhotoQuery{Text: " beach sunset "})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if page.Next != "p:2" {
++		t.Fatalf("Next = %q, want p:2", page.Next)
++	}
++	assertJSON(t, f.seen[0].body, `{"query":"beach sunset","size":60,"page":1,"type":"IMAGE","visibility":"timeline"}`)
++	if _, err := c.photos(context.Background(), testKey, PhotoQuery{Text: "beach sunset", AlbumID: albumID, Next: page.Next}); err != nil {
++		t.Fatal(err)
++	}
++	assertJSON(t, f.seen[1].body, `{"query":"beach sunset","size":60,"page":2,"type":"IMAGE","visibility":"timeline","albumIds":["`+albumID+`"]}`)
++}
++
++func TestPhotos_LastPageHasNoNext(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers[callMetadata] = answerJSON(`{"assets":{"items":[],"nextCursor":null,"nextPage":null}}`)
++	page, err := newClient(f.URL).photos(context.Background(), testKey, PhotoQuery{})
++	if err != nil || page.Next != "" || page.Items == nil {
++		t.Fatalf("page %+v, err %v; want an empty list and no next page", page, err)
++	}
++}
++
++func TestPhotos_RejectsForeignNextToken(t *testing.T) {
++	f := newFakeImmich(t)
++	c := newClient(f.URL)
++	for _, q := range []PhotoQuery{{Next: "x"}, {Next: "p:2"}, {Text: "sea", Next: "c:abc"}, {Text: "sea", Next: "p:0"}, {Text: "sea", Next: "p:two"}} {
++		if _, err := c.photos(context.Background(), testKey, q); !errors.Is(err, ErrBadRequest) {
++			t.Errorf("%+v: err = %v, want ErrBadRequest", q, err)
++		}
++	}
++	if n := len(f.calls()); n != 0 {
++		t.Fatalf("%d requests reached Immich", n)
++	}
++}
++
++func TestIDsMustBeUUIDs(t *testing.T) {
++	f := newFakeImmich(t)
++	c := newClient(f.URL)
++	ctx := context.Background()
++	for _, id := range []string{"", "../users/me", photoID + "/original", "{" + photoID + "}"} {
++		if _, _, err := c.thumbnail(ctx, testKey, id); !errors.Is(err, ErrBadRequest) {
++			t.Errorf("thumbnail %q: %v", id, err)
++		}
++		if _, _, err := c.download(ctx, testKey, id); !errors.Is(err, ErrBadRequest) {
++			t.Errorf("download %q: %v", id, err)
++		}
++	}
++	if _, err := c.photos(ctx, testKey, PhotoQuery{AlbumID: "x"}); !errors.Is(err, ErrBadRequest) {
++		t.Errorf("album: %v", err)
++	}
++	if n := len(f.calls()); n != 0 {
++		t.Fatalf("%d requests reached Immich", n)
++	}
++}
++
++func TestAlbums(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers["GET /api/albums"] = answerJSON(`[{"id":"` + albumID + `","albumName":"Summer","assetCount":12,"albumThumbnailAssetId":"` + photoID + `","shared":true},{"id":"` + photoID + `","albumName":"Empty","assetCount":0,"albumThumbnailAssetId":null,"shared":false}]`)
++	got, err := newClient(f.URL).albums(context.Background(), testKey)
++	want := []Album{{ID: albumID, Name: "Summer", Count: 12, CoverID: photoID, Shared: true}, {ID: photoID, Name: "Empty"}}
++	if err != nil || !reflect.DeepEqual(got, want) {
++		t.Fatalf("got %+v, %v", got, err)
++	}
++}
++
++func TestThumbnail(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers[callThumbnail] = answer(200, "image/webp", []byte("bytes"))
++	data, mime, err := newClient(f.URL).thumbnail(context.Background(), testKey, photoID)
++	if err != nil || mime != "image/webp" || string(data) != "bytes" {
++		t.Fatalf("%q %q %v", data, mime, err)
++	}
++	f.answers[callThumbnail] = answer(200, "text/html", []byte("<script>"))
++	if _, _, err := newClient(f.URL).thumbnail(context.Background(), testKey, photoID); !errors.Is(err, ErrUnreachable) {
++		t.Fatalf("a page was passed on as a picture: %v", err)
++	}
++}
++
++func TestClient_RefusesRedirects(t *testing.T) {
++	reached := false
++	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
++	defer other.Close()
++	f := newFakeImmich(t)
++	f.answers["GET /api/albums"] = func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, http.StatusFound) }
++	if _, err := newClient(f.URL).albums(context.Background(), testKey); !errors.Is(err, ErrUnreachable) {
++		t.Fatalf("err = %v, want ErrUnreachable", err)
++	}
++	if reached {
++		t.Fatal("the redirect was followed, with the key")
++	}
++}
++
++func TestClient_MapsStatus(t *testing.T) {
++	f := newFakeImmich(t)
++	c := newClient(f.URL)
++	for status, want := range map[int]error{401: ErrKeyInvalid, 403: ErrForbidden, 400: ErrNotFound, 404: ErrNotFound, 500: ErrUnreachable} {
++		f.answers[callThumbnail] = answer(status, "application/json", []byte(`{}`))
++		if _, _, err := c.thumbnail(context.Background(), testKey, photoID); !errors.Is(err, want) {
++			t.Errorf("status %d: err = %v, want %v", status, err, want)
++		}
++	}
++	// Immich answers 400 when smart search is switched off; no photo is gone.
++	f.answers[callSmart] = answer(400, "application/json", []byte(`{}`))
++	if _, err := c.photos(context.Background(), testKey, PhotoQuery{Text: "sea"}); !errors.Is(err, ErrUnreachable) {
++		t.Errorf("search 400: %v", err)
++	}
++	f.Close()
++	if _, err := c.albums(context.Background(), testKey); !errors.Is(err, ErrUnreachable) {
++		t.Errorf("closed server: %v", err)
++	}
++}
++
++func TestErrorsNeverContainTheKey(t *testing.T) {
++	f := newFakeImmich(t)
++	c := newClient(f.URL)
++	f.answers["GET /api/albums"] = answer(500, "text/plain", []byte("bad key "+testKey))
++	_, echoed := c.albums(context.Background(), testKey)
++	_, malformed := c.albums(context.Background(), testKey+"\n")
++	f.Close()
++	_, closed := c.albums(context.Background(), testKey)
++	for _, err := range []error{echoed, malformed, closed} {
++		if err == nil || strings.Contains(err.Error(), testKey) {
++			t.Errorf("err = %v", err)
++		}
++	}
++}
++
++func details(mime, name string) http.HandlerFunc {
++	return answerJSON(`{"id":"` + photoID + `","type":"IMAGE","originalMimeType":"` + mime + `","originalFileName":"` + name + `"}`)
++}
++
++func TestDownload_OriginalForWebFormats(t *testing.T) {
++	for mime, data := range map[string][]byte{"image/jpeg": testJPEG(t, 6), "image/png": testPNG(t, 1), "image/webp": testWebP(t, 1)} {
++		f := newFakeImmich(t)
++		f.answers[callDetails] = details(mime, "IMG_1.orig")
++		f.answers[callOriginal] = answer(200, mime, data)
++		got, _, err := newClient(f.URL).download(context.Background(), testKey, photoID)
++		if err != nil {
++			t.Fatalf("%s: %v", mime, err)
++		}
++		if want, _ := StripMetadata(data); !bytes.Equal(got, want) {
++			t.Errorf("%s: the copy is not the cleaned original", mime)
++		}
++	}
++}
++
++func TestDownload_PreviewForHEICAndLargeFiles(t *testing.T) {
++	preview := testJPEG(t, 1)
++	want, _ := StripMetadata(preview)
++
++	heic := newFakeImmich(t)
++	heic.answers[callDetails] = details("image/heic", "IMG_1.HEIC")
++	heic.answers[callPreview] = answer(200, "image/jpeg", preview)
++	got, name, err := newClient(heic.URL).download(context.Background(), testKey, photoID)
++	if err != nil || !bytes.Equal(got, want) || name != "IMG_1.jpg" {
++		t.Fatalf("heic: name %q, err %v", name, err)
++	}
++
++	large := newFakeImmich(t)
++	large.answers[callDetails] = details("image/jpeg", "big.jpg")
++	large.answers[callOriginal] = answer(200, "image/jpeg", make([]byte, maxPhotoBytes+1))
++	large.answers[callPreview] = answer(200, "image/jpeg", preview)
++	if got, _, err := newClient(large.URL).download(context.Background(), testKey, photoID); err != nil || !bytes.Equal(got, want) {
++		t.Fatalf("large: %v", err)
++	}
++}
++
++func TestDownload_StoresNothingUncleaned(t *testing.T) {
++	broken := append([]byte{0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF}, marker...)
++	f := newFakeImmich(t)
++	f.answers[callDetails] = details("image/jpeg", "a.jpg")
++	f.answers[callOriginal] = answer(200, "image/jpeg", broken)
++	f.answers[callPreview] = answer(200, "image/jpeg", broken)
++	data, _, err := newClient(f.URL).download(context.Background(), testKey, photoID)
++	if !errors.Is(err, ErrUnsupportedImage) || data != nil {
++		t.Fatalf("%d bytes, err %v", len(data), err)
++	}
++	if got := f.calls(); !reflect.DeepEqual(got, []string{callDetails, callOriginal, callPreview}) {
++		t.Fatalf("calls %v", got)
++	}
++}
++
++func TestDownload_KeyProblemIsNotHiddenByThePreview(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers[callDetails] = details("image/jpeg", "a.jpg")
++	f.answers[callOriginal] = answer(403, "application/json", []byte(`{}`))
++	if _, _, err := newClient(f.URL).download(context.Background(), testKey, photoID); !errors.Is(err, ErrForbidden) {
++		t.Fatalf("err = %v, want ErrForbidden", err)
++	}
++}
++
++func TestDownload_RefusesVideos(t *testing.T) {
++	f := newFakeImmich(t)
++	f.answers[callDetails] = answerJSON(`{"id":"` + photoID + `","type":"VIDEO","originalMimeType":"video/mp4","originalFileName":"a.mp4"}`)
++	if _, _, err := newClient(f.URL).download(context.Background(), testKey, photoID); !errors.Is(err, ErrUnsupportedImage) {
++		t.Fatalf("err = %v", err)
++	}
++}
+diff --git a/backend/internal/immich/metadata.go b/backend/internal/immich/metadata.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a3118b27b41ca94ec579e8aaf1c3f344431780c
+--- /dev/null
++++ b/backend/internal/immich/metadata.go
+@@ -0,0 +1,247 @@
++// Package immich connects a user's own Immich photo library: it holds their
++// API key encrypted, lists and searches their photos, and hands over cleaned
++// copies for a design. Homelab patch, not part of upstream HyCanvas.
++package immich
++
++import (
++	"bytes"
++	"encoding/binary"
++	"errors"
++	"hash/crc32"
++)
++
++// ErrUnsupportedImage is returned for a file whose metadata cannot be removed
++// with certainty. Such a file must not be stored: uploads are served without
++// login to anyone who has the URL.
++var ErrUnsupportedImage = errors.New("image cannot be cleaned")
++
++var (
++	pngSignature = []byte("\x89PNG\r\n\x1a\n")
++	exifHeader   = []byte("Exif\x00\x00")
++)
++
++// What survives is listed, not what goes, so a kind of metadata nobody
++// thought of is dropped as well.
++var (
++	pngKeep = map[string]bool{
++		"IHDR": true, "PLTE": true, "IDAT": true, "IEND": true, "tRNS": true,
++		"cHRM": true, "gAMA": true, "iCCP": true, "sBIT": true, "sRGB": true,
++		"cICP": true, "mDCV": true, "cLLI": true, "bKGD": true, "pHYs": true,
++		"acTL": true, "fcTL": true, "fdAT": true,
++	}
++	webpKeep = map[string]bool{
++		"VP8 ": true, "VP8L": true, "ALPH": true, "ICCP": true, "ANIM": true, "ANMF": true,
++	}
++)
++
++// StripMetadata returns the image without location, camera data, comments,
++// embedded previews or anything behind the picture. The pixels are not
++// re-encoded; orientation and colour profile are kept.
++func StripMetadata(data []byte) ([]byte, error) {
++	switch {
++	case bytes.HasPrefix(data, []byte{0xFF, 0xD8, 0xFF}):
++		return stripJPEG(data)
++	case bytes.HasPrefix(data, pngSignature):
++		return stripPNG(data)
++	case len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP":
++		return stripWebP(data)
++	}
++	return nil, ErrUnsupportedImage
++}
++
++func stripJPEG(data []byte) ([]byte, error) {
++	var body bytes.Buffer
++	orientation := 1
++	i := 2
++	for {
++		if i+2 > len(data) || data[i] != 0xFF {
++			return nil, ErrUnsupportedImage
++		}
++		kind := data[i+1]
++		switch {
++		case kind == 0xFF: // fill byte
++			i++
++			continue
++		case kind == 0xD9: // end of image; whatever follows is not the photo
++			out := []byte{0xFF, 0xD8}
++			if orientation != 1 {
++				exif := append(append([]byte{}, exifHeader...), orientationTIFF(orientation)...)
++				out = append(out, 0xFF, 0xE1)
++				out = binary.BigEndian.AppendUint16(out, uint16(len(exif)+2))
++				out = append(out, exif...)
++			}
++			return append(append(out, body.Bytes()...), 0xFF, 0xD9), nil
++		case kind == 0x01 || kind >= 0xD0 && kind <= 0xD7: // no length
++			body.Write(data[i : i+2])
++			i += 2
++			continue
++		}
++		if i+4 > len(data) {
++			return nil, ErrUnsupportedImage
++		}
++		end := i + 2 + int(binary.BigEndian.Uint16(data[i+2:]))
++		if end < i+4 || end > len(data) {
++			return nil, ErrUnsupportedImage
++		}
++		payload := data[i+4 : end]
++		if kind == 0xE1 && bytes.HasPrefix(payload, exifHeader) && orientation == 1 {
++			orientation = tiffOrientation(payload[len(exifHeader):])
++		}
++		if keepJPEGSegment(kind, payload) {
++			body.Write(data[i:end])
++		}
++		i = end
++		if kind == 0xDA { // the scan runs until a marker that is not part of it
++			start := i
++			for i+1 < len(data) && (data[i] != 0xFF || data[i+1] == 0x00 || data[i+1] >= 0xD0 && data[i+1] <= 0xD7) {
++				i++
++			}
++			body.Write(data[start:i])
++		}
++	}
++}
++
++func keepJPEGSegment(kind byte, payload []byte) bool {
++	switch {
++	case kind == 0xE0:
++		return bytes.HasPrefix(payload, []byte("JFIF\x00"))
++	case kind == 0xE2:
++		return bytes.HasPrefix(payload, []byte("ICC_PROFILE\x00"))
++	case kind == 0xEE: // tells decoders how the colours are stored
++		return bytes.HasPrefix(payload, []byte("Adobe"))
++	case kind >= 0xE0 && kind <= 0xEF, kind == 0xFE:
++		return false
++	}
++	return true
++}
++
++func stripPNG(data []byte) ([]byte, error) {
++	var ihdr, rest bytes.Buffer
++	orientation := 1
++	for i := len(pngSignature); ; {
++		if i+12 > len(data) {
++			return nil, ErrUnsupportedImage
++		}
++		size := int64(binary.BigEndian.Uint32(data[i:]))
++		if size > int64(len(data)-i-12) {
++			return nil, ErrUnsupportedImage
++		}
++		end := i + 12 + int(size)
++		kind := string(data[i+4 : i+8])
++		switch {
++		case kind == "IHDR":
++			ihdr.Write(data[i:end])
++		case kind == "eXIf":
++			orientation = tiffOrientation(data[i+8 : end-4])
++		case pngKeep[kind]:
++			rest.Write(data[i:end])
++		}
++		if kind == "IEND" {
++			break
++		}
++		i = end
++	}
++	out := append(append([]byte{}, pngSignature...), ihdr.Bytes()...)
++	if orientation != 1 {
++		body := append([]byte("eXIf"), orientationTIFF(orientation)...)
++		out = binary.BigEndian.AppendUint32(out, uint32(len(body)-4))
++		out = append(out, body...)
++		out = binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(body))
++	}
++	return append(out, rest.Bytes()...), nil
++}
++
++func stripWebP(data []byte) ([]byte, error) {
++	const exifFlag, xmpFlag = 0x08, 0x04
++	size := int64(binary.LittleEndian.Uint32(data[4:])) + 8
++	if size > int64(len(data)) || size < 12 {
++		return nil, ErrUnsupportedImage
++	}
++	data = data[:size]
++	var extended []byte
++	var body bytes.Buffer
++	orientation := 1
++	for i := 12; i < len(data); {
++		if i+8 > len(data) {
++			return nil, ErrUnsupportedImage
++		}
++		n := int64(binary.LittleEndian.Uint32(data[i+4:]))
++		if n > int64(len(data)-i-8) {
++			return nil, ErrUnsupportedImage
++		}
++		end := i + 8 + int(n)
++		payload := data[i+8 : end]
++		kind := string(data[i : i+4])
++		switch {
++		case kind == "VP8X":
++			if len(payload) < 10 {
++				return nil, ErrUnsupportedImage
++			}
++			extended = append([]byte{}, payload[:10]...)
++		case kind == "EXIF":
++			orientation = tiffOrientation(bytes.TrimPrefix(payload, exifHeader))
++		case webpKeep[kind]:
++			writeWebPChunk(&body, kind, payload)
++		}
++		i = end + int(n%2)
++	}
++	var out bytes.Buffer
++	out.WriteString("WEBP")
++	if extended != nil {
++		extended[0] &^= exifFlag | xmpFlag
++		if orientation != 1 {
++			extended[0] |= exifFlag
++			writeWebPChunk(&body, "EXIF", orientationTIFF(orientation))
++		}
++		writeWebPChunk(&out, "VP8X", extended)
++	}
++	out.Write(body.Bytes())
++	file := binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(out.Len()))
++	return append(file, out.Bytes()...), nil
++}
++
++func writeWebPChunk(w *bytes.Buffer, kind string, payload []byte) {
++	w.WriteString(kind)
++	w.Write(binary.LittleEndian.AppendUint32(nil, uint32(len(payload))))
++	w.Write(payload)
++	if len(payload)%2 == 1 {
++		w.WriteByte(0)
++	}
++}
++
++const orientationTag = 0x0112
++
++// orientationTIFF is an Exif body holding the orientation and nothing else.
++func orientationTIFF(o int) []byte {
++	b := []byte("MM\x00\x2a\x00\x00\x00\x08\x00\x01")
++	b = binary.BigEndian.AppendUint16(b, orientationTag)
++	b = append(b, 0, 3, 0, 0, 0, 1) // one SHORT
++	b = append(b, 0, byte(o), 0, 0) // its value, padded
++	return append(b, 0, 0, 0, 0)    // no further directory
++}
++
++// tiffOrientation reads the orientation from an Exif body, 1 when it has none.
++func tiffOrientation(t []byte) int {
++	if len(t) < 8 {
++		return 1
++	}
++	var order binary.ByteOrder = binary.BigEndian
++	if string(t[:2]) == "II" {
++		order = binary.LittleEndian
++	}
++	dir := int64(order.Uint32(t[4:]))
++	if dir+2 > int64(len(t)) {
++		return 1
++	}
++	entries := t[dir+2:]
++	for n := int(order.Uint16(t[dir:])); n > 0 && len(entries) >= 12; n-- {
++		if order.Uint16(entries) == orientationTag {
++			if o := int(order.Uint16(entries[8:])); o >= 1 && o <= 8 {
++				return o
++			}
++			return 1
++		}
++		entries = entries[12:]
++	}
++	return 1
++}
+diff --git a/backend/internal/immich/metadata_test.go b/backend/internal/immich/metadata_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..cbfa5abb8f9715026be66e30b8a6c192c20a31c6
+--- /dev/null
++++ b/backend/internal/immich/metadata_test.go
+@@ -0,0 +1,264 @@
++package immich
++
++import (
++	"bytes"
++	"encoding/base64"
++	"encoding/binary"
++	"errors"
++	"hash/crc32"
++	"image"
++	"image/color"
++	"image/gif"
++	"image/jpeg"
++	"image/png"
++	"testing"
++
++	"golang.org/x/image/webp"
++)
++
++// marker stands for anything identifying; no output may contain it.
++const marker = "GPS-SECRET"
++
++const progressiveJPEG = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wgARCAAIABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAVAQEBAAAAAAAAAAAAAAAAAAADBf/aAAwDAQACEAMQAAABkCs3/8QAFRABAQAAAAAAAAAAAAAAAAAAABL/2gAIAQEAAQUCtb//xAAXEQADAQAAAAAAAAAAAAAAAAAAAxRR/9oACAEDAQE/Aa26f//EABcRAAMBAAAAAAAAAAAAAAAAAAADFFH/2gAIAQIBAT8BjVh//8QAFBABAAAAAAAAAAAAAAAAAAAAEP/aAAgBAQAGPwI//8QAFBABAAAAAAAAAAAAAAAAAAAAEP/aAAgBAQABPyEP/9oADAMBAAIAAwAAABAL/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAwEBPxAP/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAgBAgEBPxBv/8QAFRABAQAAAAAAAAAAAAAAAAAAAHH/2gAIAQEAAT8QpT//2Q=="
++const losslessWebP = "UklGRhwAAABXRUJQVlA4TA8AAAAvA0AAAAcQ/Y/+ByKi/wEA"
++
++func testPicture() image.Image {
++	img := image.NewNRGBA(image.Rect(0, 0, 4, 2))
++	for x := 0; x < 4; x++ {
++		for y := 0; y < 2; y++ {
++			img.Set(x, y, color.NRGBA{R: uint8(60 * x), G: uint8(90 * y), B: 40, A: 255})
++		}
++	}
++	return img
++}
++
++// testTIFF is an Exif body with an orientation and a trailing location.
++func testTIFF(orientation int) []byte {
++	b := []byte("MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00")
++	b = append(b, byte(orientation), 0, 0, 0, 0, 0, 0)
++	return append(b, marker...)
++}
++
++func jpegSegment(kind byte, body string) []byte {
++	out := []byte{0xFF, kind, 0, 0}
++	binary.BigEndian.PutUint16(out[2:], uint16(len(body)+2))
++	return append(out, body...)
++}
++
++// withJPEGMetadata puts every kind of metadata we know behind the SOI.
++func withJPEGMetadata(plain []byte, orientation int) []byte {
++	out := append([]byte{}, plain[:2]...)
++	out = append(out, jpegSegment(0xE1, "Exif\x00\x00"+string(testTIFF(orientation)))...)
++	out = append(out, jpegSegment(0xE1, "http://ns.adobe.com/xap/1.0/\x00"+marker)...)
++	out = append(out, jpegSegment(0xE2, "ICC_PROFILE\x00\x01\x01profile-bytes")...)
++	out = append(out, jpegSegment(0xE2, "MPF\x00"+marker)...)
++	out = append(out, jpegSegment(0xED, "Photoshop 3.0\x00"+marker)...)
++	out = append(out, jpegSegment(0xFE, marker)...)
++	out = append(out, jpegSegment(0xE0, "JFXX\x00\x10"+marker)...) // embedded thumbnail
++	return append(out, plain[2:]...)
++}
++
++func testJPEG(t *testing.T, orientation int) []byte {
++	t.Helper()
++	var buf bytes.Buffer
++	if err := jpeg.Encode(&buf, testPicture(), nil); err != nil {
++		t.Fatal(err)
++	}
++	return withJPEGMetadata(buf.Bytes(), orientation)
++}
++
++func pngChunk(kind, body string) []byte {
++	out := binary.BigEndian.AppendUint32(nil, uint32(len(body)))
++	out = append(out, kind+body...)
++	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE([]byte(kind+body)))
++}
++
++func testPNG(t *testing.T, orientation int) []byte {
++	t.Helper()
++	var buf bytes.Buffer
++	if err := png.Encode(&buf, testPicture()); err != nil {
++		t.Fatal(err)
++	}
++	const afterIHDR = 8 + 25
++	out := append([]byte{}, buf.Bytes()[:afterIHDR]...)
++	out = append(out, pngChunk("eXIf", string(testTIFF(orientation)))...)
++	out = append(out, pngChunk("tEXt", "Comment\x00"+marker)...)
++	out = append(out, pngChunk("zTXt", "Comment\x00\x00"+marker)...)
++	out = append(out, pngChunk("iTXt", "XML:com.adobe.xmp\x00\x00\x00\x00\x00"+marker)...)
++	out = append(out, pngChunk("tIME", "\x07\xea\x0c\x1a\x0a\x0b\x0c")...)
++	out = append(out, pngChunk("caBX", marker)...) // content credentials
++	out = append(out, buf.Bytes()[afterIHDR:]...)
++	return append(out, marker...) // trailing data
++}
++
++func webpChunk(kind, body string) []byte {
++	out := binary.LittleEndian.AppendUint32([]byte(kind), uint32(len(body)))
++	out = append(out, body...)
++	if len(body)%2 == 1 {
++		out = append(out, 0)
++	}
++	return out
++}
++
++func testWebP(t *testing.T, orientation int) []byte {
++	t.Helper()
++	plain, err := base64.StdEncoding.DecodeString(losslessWebP)
++	if err != nil {
++		t.Fatal(err)
++	}
++	// Flags: Exif 0x08 and XMP 0x04; canvas 4x2, stored minus one.
++	body := webpChunk("VP8X", "\x0c\x00\x00\x00\x03\x00\x00\x01\x00\x00")
++	body = append(body, plain[12:]...)
++	body = append(body, webpChunk("EXIF", string(testTIFF(orientation)))...)
++	body = append(body, webpChunk("XMP ", marker)...)
++	body = append(body, webpChunk("C2PA", marker)...)
++	out := binary.LittleEndian.AppendUint32([]byte("RIFF"), uint32(len(body)+4))
++	out = append(append(out, "WEBP"...), body...)
++	return append(out, marker...) // trailing data
++}
++
++func assertPicture(t *testing.T, img image.Image, err error, w, h int) {
++	t.Helper()
++	if err != nil {
++		t.Fatalf("cleaned file does not decode: %v", err)
++	}
++	if b := img.Bounds(); b.Dx() != w || b.Dy() != h {
++		t.Fatalf("size = %dx%d, want %dx%d", b.Dx(), b.Dy(), w, h)
++	}
++}
++
++func TestStripMetadata_RemovesEverythingIdentifying(t *testing.T) {
++	cases := map[string]struct {
++		in     []byte
++		decode func([]byte) (image.Image, error)
++	}{
++		"jpeg": {testJPEG(t, 1), func(b []byte) (image.Image, error) { return jpeg.Decode(bytes.NewReader(b)) }},
++		"png":  {testPNG(t, 1), func(b []byte) (image.Image, error) { return png.Decode(bytes.NewReader(b)) }},
++		"webp": {testWebP(t, 1), func(b []byte) (image.Image, error) { return webp.Decode(bytes.NewReader(b)) }},
++	}
++	for name, c := range cases {
++		t.Run(name, func(t *testing.T) {
++			if !bytes.Contains(c.in, []byte(marker)) {
++				t.Fatal("fixture carries no metadata")
++			}
++			out, err := StripMetadata(c.in)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if bytes.Contains(out, []byte(marker)) {
++				t.Fatal("metadata survived")
++			}
++			img, err := c.decode(out)
++			assertPicture(t, img, err, 4, 2)
++		})
++	}
++}
++
++// orientationBlock is the only Exif a cleaned file may carry.
++func orientationBlock(o int) []byte { return testTIFF(o)[:len(testTIFF(o))-len(marker)] }
++
++func TestStripMetadata_KeepsOrientation(t *testing.T) {
++	for name, in := range map[string][]byte{"jpeg": testJPEG(t, 6), "png": testPNG(t, 6), "webp": testWebP(t, 6)} {
++		t.Run(name, func(t *testing.T) {
++			out, err := StripMetadata(in)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if !bytes.Contains(out, orientationBlock(6)) {
++				t.Fatal("orientation 6 lost; the photo would lie on its side")
++			}
++			if bytes.Contains(out, []byte(marker)) {
++				t.Fatal("metadata survived")
++			}
++		})
++	}
++}
++
++func TestStripMetadata_KeepsLittleEndianOrientation(t *testing.T) {
++	var buf bytes.Buffer
++	if err := jpeg.Encode(&buf, testPicture(), nil); err != nil {
++		t.Fatal(err)
++	}
++	tiff := "II\x2a\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00"
++	in := append([]byte{0xFF, 0xD8}, jpegSegment(0xE1, "Exif\x00\x00"+tiff)...)
++	out, err := StripMetadata(append(in, buf.Bytes()[2:]...))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Contains(out, orientationBlock(8)) {
++		t.Fatal("orientation 8 lost")
++	}
++}
++
++func TestStripMetadata_UprightPhotoCarriesNoExif(t *testing.T) {
++	out, err := StripMetadata(testJPEG(t, 1))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if bytes.Contains(out, []byte("Exif")) {
++		t.Fatal("an upright photo needs no Exif block")
++	}
++}
++
++func TestStripMetadata_KeepsICCProfile(t *testing.T) {
++	out, err := StripMetadata(testJPEG(t, 1))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !bytes.Contains(out, []byte("ICC_PROFILE\x00\x01\x01profile-bytes")) {
++		t.Fatal("colour profile lost")
++	}
++}
++
++func TestStripMetadata_DropsMotionPhotoVideo(t *testing.T) {
++	out, err := StripMetadata(append(testJPEG(t, 1), "\x00\x00\x00\x18ftypmp42"+marker...))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if bytes.Contains(out, []byte("ftyp")) || !bytes.HasSuffix(out, []byte{0xFF, 0xD9}) {
++		t.Fatal("the video behind the photo survived")
++	}
++}
++
++func TestStripMetadata_ProgressiveJPEG(t *testing.T) {
++	plain, err := base64.StdEncoding.DecodeString(progressiveJPEG)
++	if err != nil {
++		t.Fatal(err)
++	}
++	out, err := StripMetadata(append(withJPEGMetadata(plain, 1), marker...))
++	if err != nil {
++		t.Fatal(err)
++	}
++	if bytes.Contains(out, []byte(marker)) {
++		t.Fatal("metadata survived")
++	}
++	before, err := jpeg.Decode(bytes.NewReader(plain))
++	if err != nil {
++		t.Fatal(err)
++	}
++	after, err := jpeg.Decode(bytes.NewReader(out))
++	assertPicture(t, after, err, 16, 8)
++	if before.At(9, 4) != after.At(9, 4) {
++		t.Fatal("a scan was lost")
++	}
++}
++
++func TestStripMetadata_RefusesWhatItCannotParse(t *testing.T) {
++	var g bytes.Buffer
++	if err := gif.Encode(&g, testPicture(), nil); err != nil {
++		t.Fatal(err)
++	}
++	j, p, w := testJPEG(t, 1), testPNG(t, 1), testWebP(t, 1)
++	for name, in := range map[string][]byte{
++		"empty": nil, "gif": g.Bytes(), "two bytes": j[:2],
++		"jpeg cut in a header": j[:30], "jpeg without end": j[:bytes.LastIndex(j, []byte{0xFF, 0xD9})],
++		"png cut": p[:len(p)/2], "webp cut": w[:len(w)/2],
++	} {
++		t.Run(name, func(t *testing.T) {
++			out, err := StripMetadata(in)
++			if !errors.Is(err, ErrUnsupportedImage) || out != nil {
++				t.Fatalf("got %d bytes, err %v; want nothing and ErrUnsupportedImage", len(out), err)
++			}
++		})
++	}
++}
+diff --git a/backend/internal/immich/service.go b/backend/internal/immich/service.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7b8c3cdcb65bc1533fa3821981d8ee7e077c2190
+--- /dev/null
++++ b/backend/internal/immich/service.go
+@@ -0,0 +1,195 @@
++package immich
++
++import (
++	"context"
++	"crypto/rand"
++	"errors"
++	"fmt"
++	"net/url"
++	"slices"
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
++
++	"hycanvas/backend/internal/auth/secrets"
++)
++
++// requiredPermissions is what a key must allow, in the order the settings
++// page lists them.
++var requiredPermissions = []string{"asset.read", "asset.view", "asset.download", "album.read"}
++
++// Decrypting a key is slow on purpose (scrypt), and a panel full of
++// thumbnails would do it dozens of times, so a key stays in memory briefly.
++const keyLifetime = 5 * time.Minute
++
++// DBTX is the slice of pgx the service needs.
++type DBTX interface {
++	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
++	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
++}
++
++// Status is what the browser learns about a user's connection.
++type Status struct {
++	Available bool     `json:"available"`         // the server knows an Immich address
++	Connected bool     `json:"connected"`         // this user stored a key
++	Missing   []string `json:"missing,omitempty"` // permissions a refused key lacks
++}
++
++type cachedKey struct {
++	key     string
++	expires time.Time
++}
++
++// Service is the Immich module.
++type Service struct {
++	db     DBTX
++	secret string
++	client *client // nil when no address is configured
++
++	mu   sync.Mutex // guards keys, and orders reading a key against replacing it
++	keys map[string]cachedKey
++}
++
++// NewService wires the module. baseURL comes from the operator, never from a
++// user; empty leaves the feature off. secret is the AI_SECRET key material.
++func NewService(db DBTX, secret, baseURL string) (*Service, error) {
++	s := &Service{db: db, secret: secret, keys: map[string]cachedKey{}}
++	if baseURL = strings.TrimSpace(baseURL); baseURL == "" {
++		return s, nil
++	}
++	u, err := url.Parse(baseURL)
++	if err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" {
++		return nil, fmt.Errorf("IMMICH_URL must look like https://immich.example.com")
++	}
++	s.client = newClient(baseURL)
++	return s, nil
++}
++
++// Status tells whether the user has connected Immich. It does not ask Immich.
++func (s *Service) Status(ctx context.Context, userID string) (Status, error) {
++	if s.client == nil {
++		return Status{}, nil
++	}
++	st := Status{Available: true}
++	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM "user_immich_keys" WHERE "user_id" = $1)`, userID).Scan(&st.Connected)
++	return st, err
++}
++
++// Connect checks a key with Immich and stores it. A key that is refused or
++// lacks a permission is not stored, and an earlier one stays.
++func (s *Service) Connect(ctx context.Context, userID, apiKey string) (Status, error) {
++	if s.client == nil {
++		return Status{}, ErrNotConfigured
++	}
++	apiKey = strings.TrimSpace(apiKey)
++	if apiKey == "" {
++		return Status{}, ErrKeyInvalid
++	}
++	granted, err := s.client.permissions(ctx, apiKey)
++	if err != nil {
++		return Status{}, err
++	}
++	var missing []string
++	for _, p := range requiredPermissions {
++		if !slices.Contains(granted, "all") && !slices.Contains(granted, p) {
++			missing = append(missing, p)
++		}
++	}
++	if missing != nil {
++		st, err := s.Status(ctx, userID)
++		st.Missing = missing
++		return st, err
++	}
++	nonce := make([]byte, 12)
++	if _, err := rand.Read(nonce); err != nil {
++		return Status{}, err
++	}
++	enc, err := secrets.EncryptAISecret(apiKey, s.secret, nonce)
++	if err != nil {
++		return Status{}, err
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if _, err := s.db.Exec(ctx, `INSERT INTO "user_immich_keys" ("user_id","key_cipher","key_iv","key_tag") VALUES ($1,$2,$3,$4)
++		ON CONFLICT ("user_id") DO UPDATE SET "key_cipher" = EXCLUDED."key_cipher", "key_iv" = EXCLUDED."key_iv",
++			"key_tag" = EXCLUDED."key_tag", "updated_at" = now()`, userID, enc.Cipher, enc.IV, enc.Tag); err != nil {
++		return Status{}, err
++	}
++	delete(s.keys, userID)
++	return Status{Available: true, Connected: true}, nil
++}
++
++// Disconnect removes the user's key. Photos already placed are copies and stay.
++func (s *Service) Disconnect(ctx context.Context, userID string) error {
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	delete(s.keys, userID)
++	_, err := s.db.Exec(ctx, `DELETE FROM "user_immich_keys" WHERE "user_id" = $1`, userID)
++	return err
++}
++
++func (s *Service) key(ctx context.Context, userID string) (string, error) {
++	if s.client == nil {
++		return "", ErrNotConfigured
++	}
++	s.mu.Lock()
++	defer s.mu.Unlock()
++	if c, ok := s.keys[userID]; ok && time.Now().Before(c.expires) {
++		return c.key, nil
++	}
++	delete(s.keys, userID)
++	var enc secrets.Encrypted
++	err := s.db.QueryRow(ctx, `SELECT "key_cipher","key_iv","key_tag" FROM "user_immich_keys" WHERE "user_id" = $1`, userID).
++		Scan(&enc.Cipher, &enc.IV, &enc.Tag)
++	if errors.Is(err, pgx.ErrNoRows) {
++		return "", ErrNotConnected
++	}
++	if err != nil {
++		return "", err
++	}
++	key, err := secrets.DecryptAISecret(enc, s.secret)
++	if err != nil {
++		return "", ErrKeyInvalid // AI_SECRET changed; entering the key again fixes it
++	}
++	s.keys[userID] = cachedKey{key: key, expires: time.Now().Add(keyLifetime)}
++	return key, nil
++}
++
++// Photos lists the user's photos.
++func (s *Service) Photos(ctx context.Context, userID string, q PhotoQuery) (PhotoPage, error) {
++	key, err := s.key(ctx, userID)
++	if err != nil {
++		return PhotoPage{}, err
++	}
++	return s.client.photos(ctx, key, q)
++}
++
++// Albums lists the user's own albums and those shared with them.
++func (s *Service) Albums(ctx context.Context, userID string) ([]Album, error) {
++	key, err := s.key(ctx, userID)
++	if err != nil {
++		return nil, err
++	}
++	return s.client.albums(ctx, key)
++}
++
++// Thumbnail returns the small picture for the grid.
++func (s *Service) Thumbnail(ctx context.Context, userID, photoID string) ([]byte, string, error) {
++	key, err := s.key(ctx, userID)
++	if err != nil {
++		return nil, "", err
++	}
++	return s.client.thumbnail(ctx, key, photoID)
++}
++
++// Download returns a copy of the photo without metadata, and its file name.
++func (s *Service) Download(ctx context.Context, userID, photoID string) ([]byte, string, error) {
++	key, err := s.key(ctx, userID)
++	if err != nil {
++		return nil, "", err
++	}
++	return s.client.download(ctx, key, photoID)
++}
+diff --git a/backend/internal/immich/service_test.go b/backend/internal/immich/service_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..30b2643d6816a0e7a11ee4fe7d10fd455ab91568
+--- /dev/null
++++ b/backend/internal/immich/service_test.go
+@@ -0,0 +1,240 @@
++package immich
++
++import (
++	"context"
++	"errors"
++	"net/http"
++	"os"
++	"reflect"
++	"strings"
++	"testing"
++
++	"github.com/google/uuid"
++	"github.com/jackc/pgx/v5"
++
++	"hycanvas/backend/internal/accounts"
++)
++
++const callKey = "GET /api/api-keys/me"
++
++func keyWith(permissions ...string) http.HandlerFunc {
++	return answerJSON(`{"id":"x","name":"HyCanvas","permissions":["` + strings.Join(permissions, `","`) + `"]}`)
++}
++
++func allPermissions() http.HandlerFunc {
++	return keyWith("asset.read", "asset.view", "asset.download", "album.read")
++}
++
++// testDB opens a transaction that is rolled back, with two users in it.
++func testDB(t *testing.T) (tx pgx.Tx, me, other string) {
++	t.Helper()
++	dsn := os.Getenv("DATABASE_URL")
++	if dsn == "" {
++		t.Skip("DATABASE_URL not set; skipping DB integration test")
++	}
++	if i := strings.Index(dsn, "schema="); i > 0 {
++		dsn = dsn[:i-1]
++	}
++	ctx := context.Background()
++	conn, err := pgx.Connect(ctx, dsn)
++	if err != nil {
++		t.Fatalf("connect: %v", err)
++	}
++	t.Cleanup(func() { _ = conn.Close(ctx) })
++	tx, err = conn.Begin(ctx)
++	if err != nil {
++		t.Fatalf("begin: %v", err)
++	}
++	t.Cleanup(func() { _ = tx.Rollback(ctx) })
++	acct := accounts.NewService(tx, "test-jwt-secret")
++	ids := []string{}
++	for _, name := range []string{"Me", "Other"} {
++		u, _, _, err := acct.Signup(ctx, "immich+"+uuid.NewString()+"@example.com", "a-strong-password", name)
++		if err != nil {
++			t.Fatalf("signup: %v", err)
++		}
++		ids = append(ids, u.ID)
++	}
++	return tx, ids[0], ids[1]
++}
++
++func newTestService(t *testing.T, db DBTX, url string) *Service {
++	t.Helper()
++	s, err := NewService(db, "test-secret", url)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return s
++}
++
++func TestNewService_ChecksTheAddress(t *testing.T) {
++	for _, bad := range []string{"immich.example.org", "ftp://immich.example.org", "https://", "://"} {
++		if _, err := NewService(nil, "s", bad); err == nil {
++			t.Errorf("%q was accepted", bad)
++		}
++	}
++	for _, good := range []string{"", "https://immich.example.org", "http://10.0.0.2:2283/"} {
++		if _, err := NewService(nil, "s", good); err != nil {
++			t.Errorf("%q: %v", good, err)
++		}
++	}
++}
++
++func TestStatus_NotConfigured(t *testing.T) {
++	s := newTestService(t, nil, "")
++	st, err := s.Status(context.Background(), "u")
++	if err != nil || !reflect.DeepEqual(st, Status{}) {
++		t.Fatalf("status %+v, err %v", st, err)
++	}
++	if _, err := s.Photos(context.Background(), "u", PhotoQuery{}); !errors.Is(err, ErrNotConfigured) {
++		t.Fatalf("photos: %v", err)
++	}
++	if _, err := s.Connect(context.Background(), "u", testKey); !errors.Is(err, ErrNotConfigured) {
++		t.Fatalf("connect: %v", err)
++	}
++}
++
++func TestConnect_StoresEncrypted_DB(t *testing.T) {
++	tx, me, _ := testDB(t)
++	ctx := context.Background()
++	f := newFakeImmich(t)
++	f.answers[callKey] = allPermissions()
++	f.answers["GET /api/albums"] = answerJSON(`[]`)
++	s := newTestService(t, tx, f.URL+"/")
++
++	if st, err := s.Status(ctx, me); err != nil || st.Connected || !st.Available {
++		t.Fatalf("before: %+v, %v", st, err)
++	}
++	if st, err := s.Connect(ctx, me, "  "+testKey+"\n"); err != nil || !st.Connected {
++		t.Fatalf("connect: %+v, %v", st, err)
++	}
++	if st, err := s.Status(ctx, me); err != nil || !st.Connected {
++		t.Fatalf("after: %+v, %v", st, err)
++	}
++	var row string
++	if err := tx.QueryRow(ctx, `SELECT "key_cipher" || "key_iv" || "key_tag" FROM "user_immich_keys" WHERE "user_id" = $1`, me).Scan(&row); err != nil {
++		t.Fatal(err)
++	}
++	if strings.Contains(row, testKey) {
++		t.Fatal("the key is stored in the clear")
++	}
++	if _, err := s.Albums(ctx, me); err != nil {
++		t.Fatal(err)
++	}
++	if last := f.seen[len(f.seen)-1]; last.key != testKey {
++		t.Fatal("the stored key does not come back as entered")
++	}
++}
++
++func TestConnect_ReportsMissingPermissions_DB(t *testing.T) {
++	tx, me, _ := testDB(t)
++	f := newFakeImmich(t)
++	f.answers[callKey] = keyWith("asset.read", "asset.view", "asset.download")
++	s := newTestService(t, tx, f.URL)
++	st, err := s.Connect(context.Background(), me, testKey)
++	if want := (Status{Available: true, Missing: []string{"album.read"}}); err != nil || !reflect.DeepEqual(st, want) {
++		t.Fatalf("%+v, %v", st, err)
++	}
++	if st, _ := s.Status(context.Background(), me); st.Connected {
++		t.Fatal("a key that is missing a permission was stored")
++	}
++	f.answers[callKey] = keyWith("all")
++	if st, err := s.Connect(context.Background(), me, testKey); err != nil || !st.Connected {
++		t.Fatalf("all: %+v, %v", st, err)
++	}
++}
++
++func TestConnect_FailedReplacementKeepsOldKey_DB(t *testing.T) {
++	tx, me, _ := testDB(t)
++	ctx := context.Background()
++	f := newFakeImmich(t)
++	f.answers[callKey] = allPermissions()
++	f.answers["GET /api/albums"] = answerJSON(`[]`)
++	s := newTestService(t, tx, f.URL)
++	if _, err := s.Connect(ctx, me, testKey); err != nil {
++		t.Fatal(err)
++	}
++	f.answers[callKey] = answer(401, "application/json", []byte(`{}`))
++	if _, err := s.Connect(ctx, me, "wrong"); !errors.Is(err, ErrKeyInvalid) {
++		t.Fatalf("err = %v, want ErrKeyInvalid", err)
++	}
++	if _, err := s.Connect(ctx, me, "  "); !errors.Is(err, ErrKeyInvalid) {
++		t.Fatalf("empty key: %v", err)
++	}
++	if _, err := s.Albums(ctx, me); err != nil {
++		t.Fatal(err)
++	}
++	if last := f.seen[len(f.seen)-1]; last.key != testKey {
++		t.Fatal("the working key was replaced")
++	}
++}
++
++func TestKeysAreSeparatePerUser_DB(t *testing.T) {
++	tx, me, other := testDB(t)
++	ctx := context.Background()
++	f := newFakeImmich(t)
++	f.answers[callKey] = allPermissions()
++	f.answers["GET /api/albums"] = answerJSON(`[]`)
++	s := newTestService(t, tx, f.URL)
++	if _, err := s.Connect(ctx, me, "key-of-me"); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.Albums(ctx, other); !errors.Is(err, ErrNotConnected) {
++		t.Fatalf("a user without a key got %v", err)
++	}
++	if _, err := s.Connect(ctx, other, "key-of-other"); err != nil {
++		t.Fatal(err)
++	}
++	for user, key := range map[string]string{me: "key-of-me", other: "key-of-other"} {
++		if _, err := s.Albums(ctx, user); err != nil {
++			t.Fatal(err)
++		}
++		if last := f.seen[len(f.seen)-1]; last.key != key {
++			t.Fatalf("sent %q, want %q", last.key, key)
++		}
++	}
++}
++
++func TestDisconnect_DropsCachedKey_DB(t *testing.T) {
++	tx, me, _ := testDB(t)
++	ctx := context.Background()
++	f := newFakeImmich(t)
++	f.answers[callKey] = allPermissions()
++	f.answers["GET /api/albums"] = answerJSON(`[]`)
++	s := newTestService(t, tx, f.URL)
++	if _, err := s.Connect(ctx, me, testKey); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.Albums(ctx, me); err != nil { // the key is cached now
++		t.Fatal(err)
++	}
++	if err := s.Disconnect(ctx, me); err != nil {
++		t.Fatal(err)
++	}
++	before := len(f.calls())
++	if _, err := s.Albums(ctx, me); !errors.Is(err, ErrNotConnected) {
++		t.Fatalf("err = %v, want ErrNotConnected", err)
++	}
++	if len(f.calls()) != before {
++		t.Fatal("the removed key was used again")
++	}
++	if st, _ := s.Status(ctx, me); st.Connected {
++		t.Fatal("still connected")
++	}
++}
++
++func TestChangedSecretAsksToReconnect_DB(t *testing.T) {
++	tx, me, _ := testDB(t)
++	f := newFakeImmich(t)
++	f.answers[callKey] = allPermissions()
++	if _, err := newTestService(t, tx, f.URL).Connect(context.Background(), me, testKey); err != nil {
++		t.Fatal(err)
++	}
++	changed, err := NewService(tx, "another-secret", f.URL)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := changed.Albums(context.Background(), me); !errors.Is(err, ErrKeyInvalid) {
++		t.Fatalf("err = %v, want ErrKeyInvalid", err)
++	}
++}
+diff --git a/backend/internal/migrations/sql/20261226000000_user_immich_keys/migration.sql b/backend/internal/migrations/sql/20261226000000_user_immich_keys/migration.sql
+new file mode 100644
+index 0000000000000000000000000000000000000000..9a40c2f9d91d161af0f66a5f8bd2724969001fd8
+--- /dev/null
++++ b/backend/internal/migrations/sql/20261226000000_user_immich_keys/migration.sql
+@@ -0,0 +1,8 @@
++-- Homelab patch: one Immich API key per user, encrypted like the AI keys.
++CREATE TABLE IF NOT EXISTS "user_immich_keys" (
++    "user_id" UUID PRIMARY KEY REFERENCES "users"(id) ON DELETE CASCADE,
++    "key_cipher" TEXT NOT NULL,
++    "key_iv" TEXT NOT NULL,
++    "key_tag" TEXT NOT NULL,
++    "updated_at" TIMESTAMPTZ NOT NULL DEFAULT now()
++);
+diff --git a/backend/internal/uploads/uploads.go b/backend/internal/uploads/uploads.go
+index 6e2fbaa8d4b104aba2791820e410219b10b5db99..feb9a80bd66efc71b3a0a7acdc498ff96042ad71 100644
+--- a/backend/internal/uploads/uploads.go
++++ b/backend/internal/uploads/uploads.go
+@@ -284,6 +284,15 @@ func (s *Service) ImportFromURL(ctx context.Context, userID, workspaceID, rawURL
+ 	return s.store(ctx, userID, workspaceID, buf, &fn, folderID, "", true)
+ }
+ 
++// StoreImage stores a picture the server already holds, with the same
++// membership and quota checks as an import.
++func (s *Service) StoreImage(ctx context.Context, userID, workspaceID, filename string, data []byte) (UploadedAsset, error) {
++	if err := s.access.AssertMember(ctx, userID, workspaceID, "member"); err != nil {
++		return UploadedAsset{}, ErrForbidden
++	}
++	return s.store(ctx, userID, workspaceID, data, &filename, nil, "", true)
++}
++
+ // vetImportHop runs the full SSRF policy for one absolute URL: the literal
+ // authority check, then a resolved-IP re-check. Every resolved IP must be
+ // public; the first is returned so the fetch can pin its dial to it.
+diff --git a/frontend/public/locales/de.json b/frontend/public/locales/de.json
+index 95e55271f3a811ca5fa4daa181b5a21a165c4c1f..e37b5215f0ced892bee708c9e12ff27c4f56a1d1 100644
+--- a/frontend/public/locales/de.json
++++ b/frontend/public/locales/de.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "KI ist verbunden ({provider}). Nur Workspace-Admins können das ändern.",
+   "editor.ai_provider_reset": "KI-Anbieter zurückgesetzt. Dieser Workspace hat keinen Anbieter verbunden.",
+   "editor.ai_provider_saved": "KI-Anbieter gespeichert.",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "Fotos: {count}",
++  "editor.immich_album_count_shared": "Fotos: {count} · Geteilt",
++  "editor.immich_albums": "Alben",
++  "editor.immich_all_albums": "Alle Alben",
++  "editor.immich_no_albums": "Noch keine Alben.",
++  "editor.immich_no_photos": "Noch keine Fotos.",
++  "editor.immich_no_results": "Keine Fotos gefunden.",
++  "editor.immich_reconnect": "Immich neu verbinden",
++  "editor.immich_search_placeholder": "Foto beschreiben, z. B. Strand bei Sonnenuntergang",
+   "editor.test_connection": "Verbindung testen",
+   "editor.testing_connection": "Verbindung wird getestet...",
+   "editor.connection_works": "Verbindung funktioniert: {provider} hat geantwortet.",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "Generierungsbudget überschritten; kurz warten und erneut versuchen.",
+   "errors.api_image_provider_incapable": "Dieser Anbieter kann keine Bilder erzeugen. Wähle einen, der das kann, etwa OpenAI oder Together AI.",
+   "errors.api_image_provider_key_required": "Der Bildanbieter braucht einen eigenen API-Schlüssel. Gib ihn ein und speichere erneut.",
++  "errors.api_immich_failed": "Auf dem Server ist bei Immich etwas schiefgelaufen.",
++  "errors.api_immich_forbidden": "Deinem Immich-API-Schlüssel fehlt eine Berechtigung.",
++  "errors.api_immich_key_invalid": "Immich akzeptiert diesen API-Schlüssel nicht.",
++  "errors.api_immich_not_configured": "Immich ist auf diesem Server nicht eingerichtet.",
++  "errors.api_immich_not_connected": "Verbinde Immich zuerst in deinen Einstellungen.",
++  "errors.api_immich_photo_not_found": "Dieses Foto ist nicht mehr in Immich.",
++  "errors.api_immich_photo_unsupported": "Dieses Foto kann nicht in einem Design verwendet werden.",
++  "errors.api_immich_unreachable": "Immich antwortet nicht.",
+   "errors.api_import_too_large": "Diese Datei ist zum Importieren zu groß.",
+   "errors.api_internal_error": "Auf unserer Seite ist etwas schiefgelaufen. Bitte versuche es gleich noch einmal.",
+   "errors.api_invalid_api_key": "Dieser API-Schlüssel ist ungültig oder wurde widerrufen.",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "Hoher Kontrast",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "So sieht die HyCanvas-Oberfläche auf diesem Gerät aus. Ihre Designs werden nie umgestaltet.",
+   "settings.i_have_saved_these_recovery_codes": "Ich habe diese Wiederherstellungscodes gespeichert.",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Immich-API-Schlüssel",
++  "settings.immich_connected": "Immich verbunden",
++  "settings.immich_description": "Verwende die Fotos aus deiner eigenen Immich-Bibliothek in deinen Designs. Nur du kannst sie hier durchsuchen.",
++  "settings.immich_disconnect_message": "Dein Schlüssel wird hier gelöscht. Bereits eingefügte Fotos bleiben in den Designs.",
++  "settings.immich_disconnect_title": "Immich trennen?",
++  "settings.immich_key_hint": "Öffne in Immich die Kontoeinstellungen, dann API-Schlüssel, und erstelle einen Schlüssel mit diesen Berechtigungen:",
++  "settings.immich_load_failed": "Deine Immich-Verbindung konnte nicht geladen werden. Lade die Seite neu, um es erneut zu versuchen.",
++  "settings.immich_missing_permissions": "Der Schlüssel wurde nicht gespeichert. Es fehlen diese Berechtigungen: {permissions}",
++  "settings.immich_modified_version": "Dies ist eine veränderte Version von HyCanvas.",
++  "settings.immich_replace_key": "Schlüssel ersetzen",
++  "settings.immich_source_code": "Quellcode",
+   "settings.in_app_notifications_are_always_on_choose_wh": "In-App-Benachrichtigungen sind immer aktiv. Wählen Sie, was zusätzlich per E-Mail oder Push kommt.",
+   "settings.interface_theme": "Oberflächendesign",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "Behalten Sie ein Passwort für Ihr Konto, damit Sie nicht ausgesperrt sind, falls SSO ausfällt.",
+diff --git a/frontend/public/locales/es.json b/frontend/public/locales/es.json
+index 11711f752b4e0d426624a0a43ea0dd134c2cb937..bcc4190f9e09e1fe3a226e0aac6c7545b81a934d 100644
+--- a/frontend/public/locales/es.json
++++ b/frontend/public/locales/es.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "La IA está conectada ({provider}). Solo un administrador del espacio puede cambiarla.",
+   "editor.ai_provider_reset": "Proveedor de IA restablecido. Este espacio no tiene proveedor conectado.",
+   "editor.ai_provider_saved": "Proveedor de IA guardado.",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "Fotos: {count}",
++  "editor.immich_album_count_shared": "Fotos: {count} · Compartido",
++  "editor.immich_albums": "Álbumes",
++  "editor.immich_all_albums": "Todos los álbumes",
++  "editor.immich_no_albums": "Aún no hay álbumes.",
++  "editor.immich_no_photos": "Aún no hay fotos.",
++  "editor.immich_no_results": "No se encontraron fotos.",
++  "editor.immich_reconnect": "Volver a conectar Immich",
++  "editor.immich_search_placeholder": "Describe una foto, p. ej. atardecer en la playa",
+   "editor.test_connection": "Probar conexión",
+   "editor.testing_connection": "Probando conexión...",
+   "editor.connection_works": "La conexión funciona: {provider} respondió.",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "Se superó el presupuesto de generación; espera un momento e inténtalo de nuevo.",
+   "errors.api_image_provider_incapable": "Ese proveedor no puede generar imágenes. Elige uno que sí pueda, como OpenAI o Together AI.",
+   "errors.api_image_provider_key_required": "El proveedor de imágenes necesita su propia clave de API. Introdúcela y guarda de nuevo.",
++  "errors.api_immich_failed": "Algo falló con Immich en el servidor.",
++  "errors.api_immich_forbidden": "A tu clave de API de Immich le falta un permiso.",
++  "errors.api_immich_key_invalid": "Immich no acepta esta clave de API.",
++  "errors.api_immich_not_configured": "Immich no está configurado en este servidor.",
++  "errors.api_immich_not_connected": "Primero conecta Immich en tus ajustes.",
++  "errors.api_immich_photo_not_found": "Esta foto ya no está en Immich.",
++  "errors.api_immich_photo_unsupported": "Esta foto no se puede usar en un diseño.",
++  "errors.api_immich_unreachable": "Immich no responde.",
+   "errors.api_import_too_large": "Este archivo es demasiado grande para importarlo.",
+   "errors.api_internal_error": "Algo salió mal por nuestra parte. Inténtalo de nuevo en un momento.",
+   "errors.api_invalid_api_key": "Esta clave de API no es válida o fue revocada.",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "Contraste alto",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "Cómo se ve la interfaz de HyCanvas en este dispositivo. Tus diseños nunca cambian de estilo.",
+   "settings.i_have_saved_these_recovery_codes": "He guardado estos códigos de recuperación.",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Clave de API de Immich",
++  "settings.immich_connected": "Immich conectado",
++  "settings.immich_description": "Usa en tus diseños las fotos de tu propia biblioteca de Immich. Solo tú puedes explorarlas aquí.",
++  "settings.immich_disconnect_message": "Tu clave se elimina aquí. Las fotos ya colocadas en diseños se conservan.",
++  "settings.immich_disconnect_title": "¿Desconectar Immich?",
++  "settings.immich_key_hint": "En Immich, abre los ajustes de la cuenta, luego las claves de API, y crea una clave con estos permisos:",
++  "settings.immich_load_failed": "No se pudo cargar tu conexión con Immich. Recarga la página para intentarlo de nuevo.",
++  "settings.immich_missing_permissions": "La clave no se guardó. Le faltan estos permisos: {permissions}",
++  "settings.immich_modified_version": "Esta es una versión modificada de HyCanvas.",
++  "settings.immich_replace_key": "Reemplazar clave",
++  "settings.immich_source_code": "Código fuente",
+   "settings.in_app_notifications_are_always_on_choose_wh": "Las notificaciones en la aplicación siempre están activas. Elige qué también se envía por correo o push.",
+   "settings.interface_theme": "Tema de la interfaz",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "Mantén una contraseña en tu cuenta para no quedarte fuera si el SSO deja de estar disponible.",
+diff --git a/frontend/public/locales/fr.json b/frontend/public/locales/fr.json
+index 96430aef33939c2529d3928dbfd8c3d2b4f3c065..b8373a9c85979ab7ab0475fa7a83e329925e6058 100644
+--- a/frontend/public/locales/fr.json
++++ b/frontend/public/locales/fr.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "L'IA est connectée ({provider}). Seul un administrateur de l'espace peut la modifier.",
+   "editor.ai_provider_reset": "Fournisseur d'IA réinitialisé. Cet espace n'a aucun fournisseur connecté.",
+   "editor.ai_provider_saved": "Fournisseur d'IA enregistré.",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "Photos : {count}",
++  "editor.immich_album_count_shared": "Photos : {count} · Partagé",
++  "editor.immich_albums": "Albums",
++  "editor.immich_all_albums": "Tous les albums",
++  "editor.immich_no_albums": "Aucun album pour le moment.",
++  "editor.immich_no_photos": "Aucune photo pour le moment.",
++  "editor.immich_no_results": "Aucune photo trouvée.",
++  "editor.immich_reconnect": "Reconnecter Immich",
++  "editor.immich_search_placeholder": "Décrivez une photo, p. ex. coucher de soleil à la plage",
+   "editor.test_connection": "Tester la connexion",
+   "editor.testing_connection": "Test de la connexion...",
+   "editor.connection_works": "La connexion fonctionne : {provider} a répondu.",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "Budget de génération dépassé ; patientez un instant et réessayez.",
+   "errors.api_image_provider_incapable": "Ce fournisseur ne peut pas générer d'images. Choisissez-en un qui le peut, comme OpenAI ou Together AI.",
+   "errors.api_image_provider_key_required": "Le fournisseur d'images a besoin de sa propre clé API. Saisissez-la et enregistrez à nouveau.",
++  "errors.api_immich_failed": "Un problème est survenu avec Immich sur le serveur.",
++  "errors.api_immich_forbidden": "Il manque une autorisation à votre clé API Immich.",
++  "errors.api_immich_key_invalid": "Immich n’accepte pas cette clé API.",
++  "errors.api_immich_not_configured": "Immich n’est pas configuré sur ce serveur.",
++  "errors.api_immich_not_connected": "Connectez d’abord Immich dans vos réglages.",
++  "errors.api_immich_photo_not_found": "Cette photo n’est plus dans Immich.",
++  "errors.api_immich_photo_unsupported": "Cette photo ne peut pas être utilisée dans un design.",
++  "errors.api_immich_unreachable": "Immich ne répond pas.",
+   "errors.api_import_too_large": "Ce fichier est trop volumineux pour être importé.",
+   "errors.api_internal_error": "Un problème est survenu de notre côté. Veuillez réessayer dans un instant.",
+   "errors.api_invalid_api_key": "Cette clé d'API est invalide ou a été révoquée.",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "Contraste élevé",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "Apparence de l'interface HyCanvas sur cet appareil. Vos designs ne sont jamais restylés.",
+   "settings.i_have_saved_these_recovery_codes": "J'ai enregistré ces codes de récupération.",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Clé API Immich",
++  "settings.immich_connected": "Immich connecté",
++  "settings.immich_description": "Utilisez les photos de votre propre bibliothèque Immich dans vos designs. Vous seul pouvez les parcourir ici.",
++  "settings.immich_disconnect_message": "Votre clé est supprimée ici. Les photos déjà placées dans des designs restent.",
++  "settings.immich_disconnect_title": "Déconnecter Immich ?",
++  "settings.immich_key_hint": "Dans Immich, ouvrez les paramètres du compte, puis les clés API, et créez une clé avec ces autorisations :",
++  "settings.immich_load_failed": "Impossible de charger votre connexion Immich. Rechargez la page pour réessayer.",
++  "settings.immich_missing_permissions": "La clé n’a pas été enregistrée. Il lui manque ces autorisations : {permissions}",
++  "settings.immich_modified_version": "Ceci est une version modifiée de HyCanvas.",
++  "settings.immich_replace_key": "Remplacer la clé",
++  "settings.immich_source_code": "Code source",
+   "settings.in_app_notifications_are_always_on_choose_wh": "Les notifications dans l'application sont toujours actives. Choisissez ce qui vous est aussi envoyé par e-mail ou push.",
+   "settings.interface_theme": "Thème de l'interface",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "Gardez un mot de passe sur votre compte pour ne pas être bloqué si le SSO devient indisponible.",
+diff --git a/frontend/public/locales/hi.json b/frontend/public/locales/hi.json
+index 9dba5629d3ecd712d578ef2e1921fedc1a5bc5c9..e164bd262e69c6cfc04d4b79509ef83a7668161b 100644
+--- a/frontend/public/locales/hi.json
++++ b/frontend/public/locales/hi.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "AI कनेक्ट है ({provider})। इसे केवल वर्कस्पेस एडमिन बदल सकता है।",
+   "editor.ai_provider_reset": "AI प्रोवाइडर रीसेट हो गया। इस वर्कस्पेस में कोई प्रोवाइडर कनेक्ट नहीं है।",
+   "editor.ai_provider_saved": "AI प्रदाता सहेजा गया।",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "फ़ोटो: {count}",
++  "editor.immich_album_count_shared": "फ़ोटो: {count} · साझा",
++  "editor.immich_albums": "एल्बम",
++  "editor.immich_all_albums": "सभी एल्बम",
++  "editor.immich_no_albums": "अभी कोई एल्बम नहीं।",
++  "editor.immich_no_photos": "अभी कोई फ़ोटो नहीं।",
++  "editor.immich_no_results": "कोई फ़ोटो नहीं मिली।",
++  "editor.immich_reconnect": "Immich फिर से कनेक्ट करें",
++  "editor.immich_search_placeholder": "फ़ोटो का वर्णन करें, जैसे समुद्र तट पर सूर्यास्त",
+   "editor.test_connection": "कनेक्शन जाँचें",
+   "editor.testing_connection": "कनेक्शन जाँचा जा रहा है...",
+   "editor.connection_works": "कनेक्शन काम कर रहा है: {provider} ने जवाब दिया।",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "जनरेशन बजट समाप्त; थोड़ा रुककर फिर प्रयास करें।",
+   "errors.api_image_provider_incapable": "वह प्रोवाइडर इमेज जनरेट नहीं कर सकता। ऐसा प्रोवाइडर चुनें जो कर सके, जैसे OpenAI या Together AI।",
+   "errors.api_image_provider_key_required": "इमेज प्रोवाइडर के लिए उसकी अपनी API कुंजी चाहिए। इसे दर्ज करें और दोबारा सेव करें।",
++  "errors.api_immich_failed": "सर्वर पर Immich के साथ कुछ गड़बड़ हुई।",
++  "errors.api_immich_forbidden": "आपकी Immich API कुंजी में एक अनुमति नहीं है।",
++  "errors.api_immich_key_invalid": "Immich यह API कुंजी स्वीकार नहीं करता।",
++  "errors.api_immich_not_configured": "इस सर्वर पर Immich सेट अप नहीं है।",
++  "errors.api_immich_not_connected": "पहले अपनी सेटिंग्स में Immich कनेक्ट करें।",
++  "errors.api_immich_photo_not_found": "यह फ़ोटो अब Immich में नहीं है।",
++  "errors.api_immich_photo_unsupported": "यह फ़ोटो डिज़ाइन में इस्तेमाल नहीं हो सकती।",
++  "errors.api_immich_unreachable": "Immich जवाब नहीं दे रहा है।",
+   "errors.api_import_too_large": "यह फ़ाइल आयात के लिए बहुत बड़ी है।",
+   "errors.api_internal_error": "हमारी ओर से कुछ गलत हो गया। कृपया कुछ देर बाद पुनः प्रयास करें।",
+   "errors.api_invalid_api_key": "यह API कुंजी अमान्य है या रद्द कर दी गई है।",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "उच्च कंट्रास्ट",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "इस डिवाइस पर HyCanvas का इंटरफ़ेस कैसा दिखता है। आपके डिज़ाइन कभी नहीं बदले जाते।",
+   "settings.i_have_saved_these_recovery_codes": "मैंने ये रिकवरी कोड सहेज लिए हैं।",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Immich API कुंजी",
++  "settings.immich_connected": "Immich कनेक्ट हो गया",
++  "settings.immich_description": "अपनी Immich लाइब्रेरी की फ़ोटो अपने डिज़ाइन में इस्तेमाल करें। यहाँ इन्हें केवल आप देख सकते हैं।",
++  "settings.immich_disconnect_message": "आपकी कुंजी यहाँ से हटा दी जाएगी। डिज़ाइन में पहले से रखी फ़ोटो बनी रहेंगी।",
++  "settings.immich_disconnect_title": "Immich डिस्कनेक्ट करें?",
++  "settings.immich_key_hint": "Immich में खाता सेटिंग्स और फिर API कुंजियाँ खोलें, और इन अनुमतियों वाली कुंजी बनाएँ:",
++  "settings.immich_load_failed": "आपका Immich कनेक्शन लोड नहीं हो सका। फिर से कोशिश करने के लिए पेज रीलोड करें।",
++  "settings.immich_missing_permissions": "कुंजी सहेजी नहीं गई। इसमें ये अनुमतियाँ नहीं हैं: {permissions}",
++  "settings.immich_modified_version": "यह HyCanvas का संशोधित संस्करण है।",
++  "settings.immich_replace_key": "कुंजी बदलें",
++  "settings.immich_source_code": "सोर्स कोड",
+   "settings.in_app_notifications_are_always_on_choose_wh": "ऐप के भीतर सूचनाएँ हमेशा चालू रहती हैं। चुनें कि क्या ईमेल या पुश के रूप में भी भेजा जाए।",
+   "settings.interface_theme": "इंटरफ़ेस थीम",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "अपने खाते पर पासवर्ड बनाए रखें ताकि SSO उपलब्ध न होने पर आप बाहर न रह जाएँ।",
+diff --git a/frontend/public/locales/ja.json b/frontend/public/locales/ja.json
+index c82030b959db7ba64dc3c0844b77025bfc76c8b2..47c67066ae5744c134a75b02c80955f7dd0a12c4 100644
+--- a/frontend/public/locales/ja.json
++++ b/frontend/public/locales/ja.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "AI は接続済みです（{provider}）。変更できるのはワークスペース管理者のみです。",
+   "editor.ai_provider_reset": "AI プロバイダーをリセットしました。このワークスペースにプロバイダーは接続されていません。",
+   "editor.ai_provider_saved": "AIプロバイダーを保存しました。",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "写真: {count}",
++  "editor.immich_album_count_shared": "写真: {count} · 共有",
++  "editor.immich_albums": "アルバム",
++  "editor.immich_all_albums": "すべてのアルバム",
++  "editor.immich_no_albums": "アルバムはまだありません。",
++  "editor.immich_no_photos": "写真はまだありません。",
++  "editor.immich_no_results": "写真が見つかりません。",
++  "editor.immich_reconnect": "Immich を再接続",
++  "editor.immich_search_placeholder": "写真を説明（例: 夕暮れのビーチ）",
+   "editor.test_connection": "接続をテスト",
+   "editor.testing_connection": "接続をテスト中...",
+   "editor.connection_works": "接続できました: {provider} が応答しました。",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "生成の上限を超えました。しばらく待って再試行してください。",
+   "errors.api_image_provider_incapable": "そのプロバイダーは画像を生成できません。OpenAI や Together AI など、生成できるものを選んでください。",
+   "errors.api_image_provider_key_required": "画像プロバイダーには専用の API キーが必要です。入力してもう一度保存してください。",
++  "errors.api_immich_failed": "サーバーで Immich の処理に失敗しました。",
++  "errors.api_immich_forbidden": "Immich の API キーに必要な権限がありません。",
++  "errors.api_immich_key_invalid": "Immich がこの API キーを受け付けません。",
++  "errors.api_immich_not_configured": "このサーバーでは Immich が設定されていません。",
++  "errors.api_immich_not_connected": "先に設定で Immich を接続してください。",
++  "errors.api_immich_photo_not_found": "この写真は Immich にもうありません。",
++  "errors.api_immich_photo_unsupported": "この写真はデザインに使えません。",
++  "errors.api_immich_unreachable": "Immich が応答しません。",
+   "errors.api_import_too_large": "このファイルは大きすぎてインポートできません。",
+   "errors.api_internal_error": "サーバー側で問題が発生しました。しばらくしてからもう一度お試しください。",
+   "errors.api_invalid_api_key": "このAPIキーは無効か失効しています。",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "ハイコントラスト",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "このデバイスでのHyCanvasの外観設定です。デザインの見た目が変わることはありません。",
+   "settings.i_have_saved_these_recovery_codes": "これらのリカバリーコードを保存しました。",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Immich の API キー",
++  "settings.immich_connected": "Immich を接続しました",
++  "settings.immich_description": "自分の Immich ライブラリの写真をデザインで使えます。ここで閲覧できるのはあなただけです。",
++  "settings.immich_disconnect_message": "ここに保存されたキーは削除されます。デザインに配置済みの写真は残ります。",
++  "settings.immich_disconnect_title": "Immich の接続を解除しますか？",
++  "settings.immich_key_hint": "Immich でアカウント設定の API キーを開き、次の権限を持つキーを作成してください。",
++  "settings.immich_load_failed": "Immich の接続を読み込めませんでした。ページを再読み込みしてもう一度お試しください。",
++  "settings.immich_missing_permissions": "キーは保存されませんでした。次の権限が不足しています: {permissions}",
++  "settings.immich_modified_version": "これは HyCanvas の改変版です。",
++  "settings.immich_replace_key": "キーを置き換える",
++  "settings.immich_source_code": "ソースコード",
+   "settings.in_app_notifications_are_always_on_choose_wh": "アプリ内通知は常にオンです。メールやプッシュでも受け取るものを選んでください。",
+   "settings.interface_theme": "インターフェースのテーマ",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "SSOが使えなくなっても締め出されないよう、アカウントにパスワードを設定しておいてください。",
+diff --git a/frontend/public/locales/pt-br.json b/frontend/public/locales/pt-br.json
+index c0f754860f041572adbe47290ebc52f64082eb3c..d69760c73d221ba4f37a0e65db83b26d3c13decb 100644
+--- a/frontend/public/locales/pt-br.json
++++ b/frontend/public/locales/pt-br.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "A IA está conectada ({provider}). Só um admin do workspace pode alterar.",
+   "editor.ai_provider_reset": "Provedor de IA redefinido. Este workspace não tem provedor conectado.",
+   "editor.ai_provider_saved": "Provedor de IA salvo.",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "Fotos: {count}",
++  "editor.immich_album_count_shared": "Fotos: {count} · Compartilhado",
++  "editor.immich_albums": "Álbuns",
++  "editor.immich_all_albums": "Todos os álbuns",
++  "editor.immich_no_albums": "Ainda não há álbuns.",
++  "editor.immich_no_photos": "Ainda não há fotos.",
++  "editor.immich_no_results": "Nenhuma foto encontrada.",
++  "editor.immich_reconnect": "Reconectar o Immich",
++  "editor.immich_search_placeholder": "Descreva uma foto, ex.: pôr do sol na praia",
+   "editor.test_connection": "Testar conexão",
+   "editor.testing_connection": "Testando conexão...",
+   "editor.connection_works": "A conexão funciona: {provider} respondeu.",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "Limite de geração excedido; aguarde um momento e tente novamente.",
+   "errors.api_image_provider_incapable": "Esse provedor não gera imagens. Escolha um que gere, como OpenAI ou Together AI.",
+   "errors.api_image_provider_key_required": "O provedor de imagens precisa da própria chave de API. Informe-a e salve de novo.",
++  "errors.api_immich_failed": "Algo deu errado com o Immich no servidor.",
++  "errors.api_immich_forbidden": "Falta uma permissão na sua chave de API do Immich.",
++  "errors.api_immich_key_invalid": "O Immich não aceita esta chave de API.",
++  "errors.api_immich_not_configured": "O Immich não está configurado neste servidor.",
++  "errors.api_immich_not_connected": "Primeiro conecte o Immich nas suas configurações.",
++  "errors.api_immich_photo_not_found": "Esta foto não está mais no Immich.",
++  "errors.api_immich_photo_unsupported": "Esta foto não pode ser usada em um design.",
++  "errors.api_immich_unreachable": "O Immich não está respondendo.",
+   "errors.api_import_too_large": "Este arquivo é grande demais para importar.",
+   "errors.api_internal_error": "Algo deu errado do nosso lado. Tente novamente em instantes.",
+   "errors.api_invalid_api_key": "Esta chave de API é inválida ou foi revogada.",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "Alto contraste",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "Como a interface do HyCanvas aparece neste dispositivo. Seus designs nunca são reestilizados.",
+   "settings.i_have_saved_these_recovery_codes": "Salvei estes códigos de recuperação.",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Chave de API do Immich",
++  "settings.immich_connected": "Immich conectado",
++  "settings.immich_description": "Use as fotos da sua própria biblioteca do Immich nos seus designs. Só você pode navegar por elas aqui.",
++  "settings.immich_disconnect_message": "Sua chave é excluída aqui. As fotos já colocadas em designs permanecem.",
++  "settings.immich_disconnect_title": "Desconectar o Immich?",
++  "settings.immich_key_hint": "No Immich, abra as configurações da conta, depois as chaves de API, e crie uma chave com estas permissões:",
++  "settings.immich_load_failed": "Não foi possível carregar sua conexão com o Immich. Recarregue a página para tentar de novo.",
++  "settings.immich_missing_permissions": "A chave não foi salva. Faltam estas permissões: {permissions}",
++  "settings.immich_modified_version": "Esta é uma versão modificada do HyCanvas.",
++  "settings.immich_replace_key": "Substituir chave",
++  "settings.immich_source_code": "Código-fonte",
+   "settings.in_app_notifications_are_always_on_choose_wh": "As notificações no aplicativo estão sempre ativas. Escolha o que também chega por e-mail ou push.",
+   "settings.interface_theme": "Tema da interface",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "Mantenha uma senha na sua conta para não ficar sem acesso se o SSO ficar indisponível.",
+diff --git a/frontend/public/locales/zh-cn.json b/frontend/public/locales/zh-cn.json
+index 9ae7da872e8bb8cc8935a557b75df3929aa4faf5..ffbd6f83c189cf4e89ecada1ce9e0059dfb205c3 100644
+--- a/frontend/public/locales/zh-cn.json
++++ b/frontend/public/locales/zh-cn.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "AI 已连接（{provider}）。仅工作区管理员可更改。",
+   "editor.ai_provider_reset": "已重置 AI 服务商。此工作区尚未连接服务商。",
+   "editor.ai_provider_saved": "AI提供商已保存。",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "照片：{count}",
++  "editor.immich_album_count_shared": "照片：{count} · 共享",
++  "editor.immich_albums": "相册",
++  "editor.immich_all_albums": "所有相册",
++  "editor.immich_no_albums": "还没有相册。",
++  "editor.immich_no_photos": "还没有照片。",
++  "editor.immich_no_results": "未找到照片。",
++  "editor.immich_reconnect": "重新连接 Immich",
++  "editor.immich_search_placeholder": "描述一张照片，例如海滩日落",
+   "editor.test_connection": "测试连接",
+   "editor.testing_connection": "正在测试连接...",
+   "editor.connection_works": "连接正常：{provider} 已响应。",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "已超出生成配额；请稍候再试。",
+   "errors.api_image_provider_incapable": "该服务商无法生成图像。请选择可以生成的，例如 OpenAI 或 Together AI。",
+   "errors.api_image_provider_key_required": "图像服务商需要它自己的 API 密钥。请填写后重新保存。",
++  "errors.api_immich_failed": "服务器处理 Immich 请求时出错。",
++  "errors.api_immich_forbidden": "你的 Immich API 密钥缺少一项权限。",
++  "errors.api_immich_key_invalid": "Immich 不接受此 API 密钥。",
++  "errors.api_immich_not_configured": "此服务器未设置 Immich。",
++  "errors.api_immich_not_connected": "请先在设置中连接 Immich。",
++  "errors.api_immich_photo_not_found": "这张照片已不在 Immich 中。",
++  "errors.api_immich_photo_unsupported": "这张照片无法用于设计。",
++  "errors.api_immich_unreachable": "Immich 没有响应。",
+   "errors.api_import_too_large": "此文件过大，无法导入。",
+   "errors.api_internal_error": "我们这边出了点问题，请稍后重试。",
+   "errors.api_invalid_api_key": "此 API 密钥无效或已被吊销。",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "高对比度",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "HyCanvas界面在此设备上的外观。你的设计永远不会被重新设置样式。",
+   "settings.i_have_saved_these_recovery_codes": "我已保存这些恢复代码。",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Immich API 密钥",
++  "settings.immich_connected": "Immich 已连接",
++  "settings.immich_description": "在设计中使用你自己的 Immich 图库中的照片。只有你能在这里浏览它们。",
++  "settings.immich_disconnect_message": "你的密钥将从这里删除。已放入设计的照片会保留。",
++  "settings.immich_disconnect_title": "断开 Immich 连接？",
++  "settings.immich_key_hint": "在 Immich 中打开账户设置，然后打开 API 密钥，创建一个具有以下权限的密钥：",
++  "settings.immich_load_failed": "无法加载你的 Immich 连接。请刷新页面重试。",
++  "settings.immich_missing_permissions": "密钥未保存。它缺少以下权限：{permissions}",
++  "settings.immich_modified_version": "这是 HyCanvas 的修改版本。",
++  "settings.immich_replace_key": "替换密钥",
++  "settings.immich_source_code": "源代码",
+   "settings.in_app_notifications_are_always_on_choose_wh": "应用内通知始终开启。选择哪些同时通过邮件或推送发送给你。",
+   "settings.interface_theme": "界面主题",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "为账户保留密码,以防SSO不可用时无法登录。",
+diff --git a/frontend/src/components/editor/EditorPanels.tsx b/frontend/src/components/editor/EditorPanels.tsx
+index 718d43bbcd1cf8bda95b0f460189a835599b2b77..6b968f20b1d3c8c948969b5be148ddfdc8d460ed 100644
+--- a/frontend/src/components/editor/EditorPanels.tsx
++++ b/frontend/src/components/editor/EditorPanels.tsx
+@@ -1030,7 +1030,7 @@ export function TextPanel() {
+ }
+ 
+ /** Place an image: into the selected frame if one is selected, else as a new node. */
+-function placeImage(url: string, provenance?: Record<string, unknown>) {
++export function placeImage(url: string, provenance?: Record<string, unknown>) {
+   const st = useEditor.getState();
+   const sel = st.selection;
+   if (sel.length === 1) {
+diff --git a/frontend/src/components/editor/ImmichPanel.test.tsx b/frontend/src/components/editor/ImmichPanel.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6b489b8c0ed49e4aa3539ee1a2f1eb7511edc6e
+--- /dev/null
++++ b/frontend/src/components/editor/ImmichPanel.test.tsx
+@@ -0,0 +1,199 @@
++// @vitest-environment jsdom
++
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { ApiError, type ImmichAlbum, type ImmichPhoto, type ImmichPhotoPage, type UploadedAsset } from "@hc/sdk";
++
++type Query = { text?: string; albumId?: string; next?: string };
++const oc = {
++  immichPhotos: vi.fn<(q: Query) => Promise<ImmichPhotoPage>>(),
++  immichAlbums: vi.fn<() => Promise<ImmichAlbum[]>>(),
++  importFromImmich: vi.fn<(ws: string, id: string) => Promise<UploadedAsset>>(),
++};
++vi.mock("@/lib/sdk", () => ({ oc, resolveAssetUrl: (u: string) => `http://api${u}` }));
++
++const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn(), toast: vi.fn() };
++vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
++
++const placeImage = vi.fn();
++vi.mock("./EditorPanels", () => ({
++  placeImage,
++  PanelShell: ({ title, children }: { title: string; children: React.ReactNode }) => <section aria-label={title}>{children}</section>,
++}));
++
++const editor = { doc: { id: "design-1" } };
++vi.mock("@/store/editor", () => ({ useEditor: { getState: () => editor } }));
++
++const { ImmichPanel } = await import("./ImmichPanel");
++
++const photo = (id: string, takenAt = "2026-12-24T10:00:00.000Z"): ImmichPhoto => ({ id, filename: `${id}.jpg`, takenAt });
++const page = (ids: string[], next?: string): ImmichPhotoPage => ({ items: ids.map((id) => photo(id)), next });
++const problem = (status: number, code: string) => new ApiError(status, "/x", { code });
++const shown = () => screen.queryAllByRole("img").map((i) => i.getAttribute("alt"));
++
++const onDisconnected = vi.fn();
++const open = () => render(<ImmichPanel workspaceId="ws-1" onDisconnected={onDisconnected} />);
++const search = (text: string) => fireEvent.change(screen.getByPlaceholderText("Describe a photo, e.g. beach sunset"), { target: { value: text } });
++
++beforeEach(() => {
++  cleanup();
++  vi.resetAllMocks();
++  editor.doc.id = "design-1";
++  oc.immichPhotos.mockResolvedValue(page(["a", "b"]));
++  oc.immichAlbums.mockResolvedValue([]);
++});
++
++describe("ImmichPanel", () => {
++  it("groups recent photos by month", async () => {
++    oc.immichPhotos.mockResolvedValue({ items: [photo("a", "2026-12-24T23:30:00.000Z"), photo("b", "2026-12-01T00:10:00.000Z"), photo("c", "2026-11-02T08:00:00.000Z")] });
++    open();
++    await screen.findByAltText("a.jpg");
++    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["December 2026", "November 2026"]);
++    expect(shown()).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
++  });
++
++  it("opens an album and returns to the album list", async () => {
++    oc.immichAlbums.mockResolvedValue([{ id: "al-1", name: "Norway", count: 2, coverId: "a", shared: true }]);
++    open();
++    fireEvent.click(screen.getByRole("button", { name: "Albums" }));
++    fireEvent.click(await screen.findByRole("button", { name: /Norway/ }));
++    await screen.findByAltText("a.jpg");
++    expect(oc.immichPhotos).toHaveBeenLastCalledWith({ albumId: "al-1" });
++    fireEvent.click(screen.getByRole("button", { name: "All albums" }));
++    expect(await screen.findByRole("button", { name: /Norway/ })).toBeTruthy();
++    expect(shown()).not.toContain("b.jpg");
++  });
++
++  it("searches after typing stops and replaces the grid", async () => {
++    open();
++    await screen.findByAltText("a.jpg");
++    oc.immichPhotos.mockResolvedValue(page(["sunset"]));
++    search("beach");
++    search("beach sunset");
++    await screen.findByAltText("sunset.jpg");
++    expect(shown()).toEqual(["sunset.jpg"]);
++    expect(oc.immichPhotos.mock.calls.map(([q]) => q.text)).toEqual([undefined, "beach sunset"]);
++  });
++
++  it("ignores an older search that answers late", async () => {
++    open();
++    await screen.findByAltText("a.jpg");
++    let answerOld: (value: ImmichPhotoPage) => void = () => {};
++    oc.immichPhotos.mockImplementation((q) =>
++      q.text === "beach" ? new Promise((res) => { answerOld = res; }) : Promise.resolve(page(["new"])));
++    search("beach");
++    await waitFor(() => expect(oc.immichPhotos).toHaveBeenLastCalledWith({ text: "beach" }));
++    search("beach sunset");
++    await screen.findByAltText("new.jpg");
++    await act(async () => answerOld(page(["old"])));
++    expect(shown()).toEqual(["new.jpg"]);
++  });
++
++  it("loads the next page and never repeats a photo", async () => {
++    oc.immichPhotos.mockImplementation(async (q) => (q.next ? page(["b", "c"]) : page(["a", "b"], "cur-2")));
++    open();
++    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
++    await screen.findByAltText("c.jpg");
++    expect(shown()).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
++    expect(oc.immichPhotos).toHaveBeenLastCalledWith({ next: "cur-2" });
++    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
++  });
++
++  it("keeps the photos and offers another try when the next page fails", async () => {
++    oc.immichPhotos.mockResolvedValueOnce(page(["a"], "cur-2")).mockRejectedValueOnce(problem(502, "immich_unreachable")).mockResolvedValueOnce(page(["b"]));
++    open();
++    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
++    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
++    await screen.findByAltText("b.jpg");
++    expect(shown()).toEqual(["a.jpg", "b.jpg"]);
++  });
++
++  it("imports once on a double click, then places the photo", async () => {
++    let finish: (value: UploadedAsset) => void = () => {};
++    oc.importFromImmich.mockImplementation(() => new Promise((res) => { finish = res; }));
++    open();
++    const tile = (await screen.findByAltText("a.jpg")).closest("button")!;
++    fireEvent.click(tile);
++    fireEvent.click(tile);
++    expect(oc.importFromImmich.mock.calls).toEqual([["ws-1", "a"]]);
++    await act(async () => finish({ url: "/api/v1/assets/9/content" } as UploadedAsset));
++    expect(placeImage.mock.calls).toEqual([["http://api/api/v1/assets/9/content"]]);
++  });
++
++  it("does not place the photo in another design opened meanwhile", async () => {
++    let finish: (value: UploadedAsset) => void = () => {};
++    oc.importFromImmich.mockImplementation(() => new Promise((res) => { finish = res; }));
++    open();
++    fireEvent.click((await screen.findByAltText("a.jpg")).closest("button")!);
++    editor.doc = { id: "design-2" };
++    await act(async () => finish({ url: "/u" } as UploadedAsset));
++    expect(placeImage).not.toHaveBeenCalled();
++  });
++
++  it("offers Reconnect when Immich refuses the key", async () => {
++    oc.immichPhotos.mockRejectedValue(problem(409, "immich_key_invalid"));
++    open();
++    const link = await screen.findByRole("link", { name: "Reconnect Immich" });
++    expect(link.getAttribute("href")).toMatch(/^\/settings\/immich\/?$/);
++    expect(onDisconnected).not.toHaveBeenCalled();
++  });
++
++  it("offers Reconnect when the key is refused while loading more", async () => {
++    oc.immichPhotos.mockResolvedValueOnce(page(["a"], "cur-2")).mockRejectedValueOnce(problem(409, "immich_key_invalid"));
++    open();
++    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
++    expect(await screen.findByRole("link", { name: "Reconnect Immich" })).toBeTruthy();
++    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
++  });
++
++  it("offers Reconnect when the key is refused while placing a photo", async () => {
++    oc.importFromImmich.mockRejectedValue(problem(409, "immich_forbidden"));
++    open();
++    fireEvent.click((await screen.findByAltText("a.jpg")).closest("button")!);
++    expect(await screen.findByRole("link", { name: "Reconnect Immich" })).toBeTruthy();
++    expect(placeImage).not.toHaveBeenCalled();
++  });
++
++  it("reports that the connection is gone while loading more or placing", async () => {
++    oc.immichPhotos.mockResolvedValueOnce(page(["a"], "cur-2")).mockRejectedValueOnce(problem(409, "immich_not_connected"));
++    oc.importFromImmich.mockRejectedValue(problem(409, "immich_not_connected"));
++    open();
++    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
++    await waitFor(() => expect(onDisconnected).toHaveBeenCalledTimes(1));
++    fireEvent.click(screen.getByAltText("a.jpg").closest("button")!);
++    await waitFor(() => expect(onDisconnected).toHaveBeenCalledTimes(2));
++  });
++
++  it("reports that the connection is gone", async () => {
++    oc.immichPhotos.mockRejectedValue(problem(409, "immich_not_connected"));
++    open();
++    await waitFor(() => expect(onDisconnected).toHaveBeenCalledTimes(1));
++  });
++
++  it("offers Try again when Immich is unreachable", async () => {
++    oc.immichPhotos.mockRejectedValueOnce(problem(502, "immich_unreachable"));
++    open();
++    expect((await screen.findByRole("alert")).textContent).toContain("Immich is not responding.");
++    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
++    await screen.findByAltText("a.jpg");
++    expect(screen.queryByRole("alert")).toBeNull();
++  });
++
++  it("explains why nothing was placed when storage is full", async () => {
++    oc.importFromImmich.mockRejectedValue(problem(413, "workspace_storage_full"));
++    open();
++    fireEvent.click((await screen.findByAltText("a.jpg")).closest("button")!);
++    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("The workspace storage is full."));
++    expect(placeImage).not.toHaveBeenCalled();
++  });
++
++  it("says when there is nothing to show", async () => {
++    oc.immichPhotos.mockResolvedValue({ items: [] });
++    open();
++    expect(await screen.findByText("No photos yet.")).toBeTruthy();
++    search("unicorn");
++    expect(await screen.findByText("No photos found.")).toBeTruthy();
++    fireEvent.click(screen.getByRole("button", { name: "Albums" }));
++    expect(await screen.findByText("No albums yet.")).toBeTruthy();
++  });
++});
+diff --git a/frontend/src/components/editor/ImmichPanel.tsx b/frontend/src/components/editor/ImmichPanel.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ade7f19d4403452b32a827a147bf0cc54ead82d5
+--- /dev/null
++++ b/frontend/src/components/editor/ImmichPanel.tsx
+@@ -0,0 +1,317 @@
++// The signed-in user's own Immich library: recent photos, albums, and Immich's
++// smart search. Clicking a photo copies it into the workspace's uploads first,
++// so the design never depends on Immich afterwards.
++
++import { useEffect, useRef, useState, type ReactNode } from "react";
++import Link from "next/link";
++import { ChevronLeft, Clock, Images, Search, X } from "lucide-react";
++import { ApiError, type ImmichAlbum, type ImmichPhoto } from "@hc/sdk";
++import { oc, resolveAssetUrl } from "@/lib/sdk";
++import { immichThumbUrl } from "@/lib/immich";
++import { userMessage } from "@/lib/errors";
++import { localeTag, tr } from "@/lib/i18n";
++import { mirrorInRtl } from "@/lib/locale";
++import { useEditor } from "@/store/editor";
++import { Spinner } from "@/components/ui/Spinner";
++import { useToast } from "@/components/ui/Toast";
++import { settingsPath } from "@/components/settings/tabs";
++import { PanelShell, placeImage } from "./EditorPanels";
++
++type Tab = "recent" | "albums";
++
++/** What the grid shows, tagged with the view it belongs to: a result for any
++ *  other view than the current one counts as not loaded. */
++interface Loaded {
++  view: string;
++  photos: ImmichPhoto[];
++  albums: ImmichAlbum[];
++  next?: string;
++  error?: unknown;
++  moreFailed?: boolean;
++}
++
++/** Failures only a new key can fix, so trying again would not help. */
++const NEEDS_NEW_KEY: ReadonlySet<string | undefined> = new Set(["immich_key_invalid", "immich_forbidden"]);
++
++const codeOf = (e: unknown) => (e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined);
++
++/** "December 2026". The timestamp is local time where the photo was taken, so
++ *  only its year and month are read and no time zone may shift them. */
++function monthLabel(month: string): string {
++  const date = new Date(`${month}-01T00:00:00Z`);
++  if (Number.isNaN(date.getTime())) return "";
++  return date.toLocaleDateString(localeTag(), { timeZone: "UTC", year: "numeric", month: "long" });
++}
++
++function byMonth(photos: ImmichPhoto[]): { month: string; photos: ImmichPhoto[] }[] {
++  const groups: { month: string; photos: ImmichPhoto[] }[] = [];
++  for (const p of photos) {
++    const month = p.takenAt.slice(0, 7);
++    if (groups.at(-1)?.month !== month) groups.push({ month, photos: [] });
++    groups[groups.length - 1].photos.push(p);
++  }
++  return groups;
++}
++
++export function ImmichPanel({ workspaceId, onDisconnected }: { workspaceId: string | null; onDisconnected: () => void }) {
++  const toast = useToast();
++  const [tab, setTab] = useState<Tab>("recent");
++  const [album, setAlbum] = useState<ImmichAlbum | null>(null);
++  const [query, setQuery] = useState("");
++  // The search that is actually running: set once typing stops.
++  const [text, setText] = useState("");
++  const [retry, setRetry] = useState(0);
++  const [loaded, setLoaded] = useState<Loaded | null>(null);
++  const [importing, setImporting] = useState<ReadonlySet<string>>(new Set());
++  // The same set, readable within one render: a double click must not import twice.
++  const importingNow = useRef(new Set<string>());
++
++  useEffect(() => {
++    const t = setTimeout(() => setText(query.trim()), query.trim() ? 350 : 0);
++    return () => clearTimeout(t);
++  }, [query]);
++
++  const albumId = !text && tab === "albums" ? album?.id : undefined;
++  const listsAlbums = !text && tab === "albums" && !album;
++  const view = JSON.stringify([text, tab, albumId, retry]);
++  const current = loaded?.view === view ? loaded : null;
++
++  // Requests cannot be cancelled, so an answer for a view that was replaced
++  // meanwhile is dropped.
++  const generation = useRef(0);
++  const loadingMore = useRef(false);
++
++  useEffect(() => {
++    const gen = ++generation.current;
++    loadingMore.current = false;
++    const load = async (): Promise<Omit<Loaded, "view">> => {
++      if (listsAlbums) return { photos: [], albums: await oc.immichAlbums() };
++      const page = await oc.immichPhotos({ ...(text && { text }), ...(albumId && { albumId }) });
++      return { photos: page.items, albums: [], next: page.next };
++    };
++    load().then(
++      (result) => { if (gen === generation.current) setLoaded({ view, ...result }); },
++      (error: unknown) => {
++        if (gen !== generation.current) return;
++        if (codeOf(error) === "immich_not_connected") onDisconnected();
++        else setLoaded({ view, photos: [], albums: [], error });
++      },
++    );
++  }, [view, text, albumId, listsAlbums, onDisconnected]);
++  // An answer after the panel closed is dropped as well.
++  useEffect(() => () => { generation.current += 1; }, []);
++
++  /** Handles a failure that concerns the connection as a whole, whatever was
++   *  being done: nothing in the panel works until it is fixed. */
++  function connectionLost(e: unknown): boolean {
++    if (codeOf(e) === "immich_not_connected") onDisconnected();
++    else if (NEEDS_NEW_KEY.has(codeOf(e))) setLoaded((cur) => cur && { ...cur, error: e });
++    else return false;
++    return true;
++  }
++
++  async function loadMore() {
++    if (!current?.next || loadingMore.current) return;
++    loadingMore.current = true;
++    const gen = generation.current;
++    const next = current.next;
++    setLoaded({ ...current, moreFailed: false });
++    try {
++      const page = await oc.immichPhotos({ ...(text && { text }), ...(albumId && { albumId }), next });
++      if (gen !== generation.current) return;
++      loadingMore.current = false;
++      setLoaded((cur) => {
++        if (!cur) return cur;
++        const have = new Set(cur.photos.map((p) => p.id));
++        return {
++          ...cur,
++          photos: [...cur.photos, ...page.items.filter((p) => !have.has(p.id))],
++          // The same marker again would page forever.
++          next: page.next === next ? undefined : page.next,
++        };
++      });
++    } catch (e) {
++      if (gen !== generation.current) return;
++      loadingMore.current = false;
++      if (!connectionLost(e)) setLoaded((cur) => cur && { ...cur, moreFailed: true });
++    }
++  }
++
++  async function place(photo: ImmichPhoto) {
++    if (!workspaceId) {
++      toast.toast(tr("editor.open_a_workspace_design_to_place_photos"), "info");
++      return;
++    }
++    if (importingNow.current.has(photo.id)) return;
++    importingNow.current.add(photo.id);
++    setImporting(new Set(importingNow.current));
++    const designId = useEditor.getState().doc.id;
++    try {
++      const asset = await oc.importFromImmich(workspaceId, photo.id);
++      // Copying takes a moment; the user may have opened another design.
++      if (useEditor.getState().doc.id === designId) placeImage(resolveAssetUrl(asset.url));
++    } catch (e) {
++      if (!connectionLost(e)) toast.error(userMessage(e, tr("errors.api_immich_failed")));
++    } finally {
++      importingNow.current.delete(photo.id);
++      setImporting(new Set(importingNow.current));
++    }
++  }
++
++  function openTab(t: Tab) {
++    setTab(t);
++    setAlbum(null);
++    setQuery("");
++    setText("");
++  }
++
++  const tabs: { id: Tab; label: string; icon: typeof Clock }[] = [
++    { id: "recent", label: tr("editor.recent"), icon: Clock },
++    { id: "albums", label: tr("editor.immich_albums"), icon: Images },
++  ];
++
++  const tiles = (photos: ImmichPhoto[]) => (
++    <div className="grid grid-cols-2 gap-2">
++      {photos.map((p) => (
++        <PhotoTile key={p.id} photo={p} busy={importing.has(p.id)} onPlace={() => void place(p)} />
++      ))}
++    </div>
++  );
++
++  function content(): ReactNode {
++    if (!current) return <div className="grid place-items-center py-8 text-neutral-400"><Spinner /></div>;
++    if (current.error) return <Problem error={current.error} onRetry={() => setRetry((n) => n + 1)} />;
++    if (listsAlbums) {
++      if (current.albums.length === 0) return <Empty>{tr("editor.immich_no_albums")}</Empty>;
++      return (
++        <div className="grid grid-cols-2 gap-2">
++          {current.albums.map((a) => <AlbumTile key={a.id} album={a} onOpen={() => setAlbum(a)} />)}
++        </div>
++      );
++    }
++    // An empty page may still have a following one.
++    if (current.photos.length === 0 && !current.next) {
++      return <Empty>{text ? tr("editor.immich_no_results") : tr("editor.immich_no_photos")}</Empty>;
++    }
++    return (
++      <>
++        {!text && tab === "recent"
++          ? byMonth(current.photos).map((g) => (
++              <section key={g.month} className="mb-3">
++                <h3 className="mb-1.5 text-[11px] font-semibold text-neutral-500">{monthLabel(g.month)}</h3>
++                {tiles(g.photos)}
++              </section>
++            ))
++          : tiles(current.photos)}
++        {current.next && (
++          // Keyed by its marker, so each page gets a fresh observer.
++          <LoadMore key={current.next} failed={!!current.moreFailed} onMore={() => void loadMore()} />
++        )}
++      </>
++    );
++  }
++
++  return (
++    <PanelShell title={tr("editor.immich")}>
++      <div className="mb-3 flex gap-1">
++        {tabs.map((t) => (
++          <button key={t.id} type="button" onClick={() => openTab(t.id)} aria-pressed={!text && tab === t.id} className={`flex flex-1 items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-medium ${!text && tab === t.id ? "border-brand-500 bg-brand-50 text-brand-ink" : "border-neutral-200 text-neutral-600 hover:bg-neutral-100"}`}>
++            <t.icon size={13} />{t.label}
++          </button>
++        ))}
++      </div>
++      <form onSubmit={(e) => { e.preventDefault(); setText(query.trim()); }} className="relative mb-3">
++        <Search size={15} className="absolute start-3 top-1/2 -translate-y-1/2 text-neutral-400" />
++        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr("editor.immich_search_placeholder")} aria-label={tr("editor.immich_search_placeholder")} className="h-9 w-full rounded-lg border border-neutral-200 ps-9 pe-9 text-sm outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100" />
++        {query && (
++          <button type="button" onClick={() => setQuery("")} title={tr("editor.clear_search")} className="absolute end-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-neutral-400 hover:text-neutral-700">
++            <X size={14} />
++          </button>
++        )}
++      </form>
++      {albumId && album && (
++        <div className="mb-2">
++          <button type="button" onClick={() => setAlbum(null)} className="flex items-center gap-1 text-xs font-medium text-brand-ink hover:underline">
++            <ChevronLeft size={14} className={mirrorInRtl} />{tr("editor.immich_all_albums")}
++          </button>
++          <h3 className="mt-1 truncate text-sm font-semibold text-neutral-800">{album.name}</h3>
++        </div>
++      )}
++      {content()}
++    </PanelShell>
++  );
++}
++
++function PhotoTile({ photo, busy, onPlace }: { photo: ImmichPhoto; busy: boolean; onPlace: () => void }) {
++  return (
++    <button type="button" onClick={onPlace} aria-busy={busy} title={tr("editor.click_to_place")} className="relative aspect-square w-full overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 hover:border-brand-300">
++      {/* Not draggable: a dropped thumbnail would put a link to Immich's
++          preview into the design instead of a copy of the photo. */}
++      {/* eslint-disable-next-line @next/next/no-img-element */}
++      <img src={immichThumbUrl(photo.id)} alt={photo.filename} loading="lazy" draggable={false} className="h-full w-full object-cover text-[11px] text-neutral-500" />
++      {busy && <span className="absolute inset-0 grid place-items-center bg-surface/70 text-brand-ink"><Spinner /></span>}
++    </button>
++  );
++}
++
++function AlbumTile({ album, onOpen }: { album: ImmichAlbum; onOpen: () => void }) {
++  return (
++    <button type="button" onClick={onOpen} className="group min-w-0 text-start">
++      <span className="grid aspect-square w-full place-items-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50 text-neutral-300 group-hover:border-brand-300">
++        {album.coverId ? (
++          // eslint-disable-next-line @next/next/no-img-element
++          <img src={immichThumbUrl(album.coverId)} alt="" loading="lazy" draggable={false} className="h-full w-full object-cover" />
++        ) : (
++          <Images size={24} />
++        )}
++      </span>
++      <span className="mt-1 block truncate text-xs font-medium text-neutral-800">{album.name}</span>
++      <span className="block truncate text-[11px] text-neutral-500">
++        {album.shared
++          ? tr("editor.immich_album_count_shared", { count: album.count.toLocaleString(localeTag()) })
++          : tr("editor.immich_album_count", { count: album.count.toLocaleString(localeTag()) })}
++      </span>
++    </button>
++  );
++}
++
++/** Loads the next page as it scrolls into view. It is a button so it also works
++ *  by keyboard, and after a failure, when it must not retry on its own. */
++function LoadMore({ failed, onMore }: { failed: boolean; onMore: () => void }) {
++  const ref = useRef<HTMLButtonElement>(null);
++  const latest = useRef(onMore);
++  useEffect(() => { latest.current = onMore; });
++  useEffect(() => {
++    const el = ref.current;
++    if (!el || failed || typeof IntersectionObserver === "undefined") return;
++    const io = new IntersectionObserver(
++      (es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); latest.current(); } },
++      { root: el.closest(".oc-scroll"), rootMargin: "400px" },
++    );
++    io.observe(el);
++    return () => io.disconnect();
++  }, [failed]);
++  return (
++    <button ref={ref} type="button" onClick={onMore} className="mt-2 w-full rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-ink">
++      {failed ? tr("editor.try_again") : tr("editor.load_more")}
++    </button>
++  );
++}
++
++function Problem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
++  const action = "rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-ink";
++  return (
++    <div role="alert" className="mt-6 flex flex-col items-center gap-2 text-center">
++      <p className="text-xs text-neutral-500">{userMessage(error, tr("errors.api_immich_failed"))}</p>
++      {NEEDS_NEW_KEY.has(codeOf(error)) ? (
++        <Link href={settingsPath("immich")} className={action}>{tr("editor.immich_reconnect")}</Link>
++      ) : (
++        <button type="button" onClick={onRetry} className={action}>{tr("editor.try_again")}</button>
++      )}
++    </div>
++  );
++}
++
++function Empty({ children }: { children: ReactNode }) {
++  return <p className="mt-6 text-center text-xs text-neutral-400">{children}</p>;
++}
+diff --git a/frontend/src/components/editor/ToolRail.immich.test.tsx b/frontend/src/components/editor/ToolRail.immich.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4aef60987874ddd273a5f991b94af173dc4a284
+--- /dev/null
++++ b/frontend/src/components/editor/ToolRail.immich.test.tsx
+@@ -0,0 +1,67 @@
++// @vitest-environment jsdom
++
++import { beforeEach, expect, it, vi } from "vitest";
++import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import type { ImmichStatus } from "@hc/sdk";
++
++const getImmichStatus = vi.fn<() => Promise<ImmichStatus>>();
++vi.mock("@/lib/sdk", () => ({ oc: { getImmichStatus }, resolveAssetUrl: (u: string) => u }));
++
++vi.mock("./EditorPanels", () => {
++  const Panel = () => <div />;
++  return { ElementsPanel: Panel, TextPanel: Panel, UploadsPanel: Panel, StockPanel: Panel, AppsPanel: Panel, AiPanel: Panel, TemplatesPanel: Panel, PanelShell: Panel };
++});
++vi.mock("./BrandPanel", () => ({ BrandPanel: () => null }));
++vi.mock("./LayerPanel", () => ({ LayerPanel: () => null }));
++vi.mock("./ReadingOrderPane", () => ({ ReadingOrderPane: () => null }));
++
++let disconnected = () => {};
++vi.mock("./ImmichPanel", () => ({
++  ImmichPanel: ({ onDisconnected }: { onDisconnected: () => void }) => {
++    disconnected = onDisconnected;
++    return <div data-testid="immich-panel" />;
++  },
++}));
++
++const { ToolRail } = await import("./ToolRail");
++const button = () => screen.queryByRole("button", { name: /Immich/ });
++
++beforeEach(() => {
++  cleanup();
++  vi.resetAllMocks();
++});
++
++it("hides Immich when the user has not connected it", async () => {
++  getImmichStatus.mockResolvedValue({ available: true, connected: false });
++  await act(async () => { render(<ToolRail workspaceId="ws-1" />); });
++  expect(getImmichStatus).toHaveBeenCalled();
++  expect(button()).toBeNull();
++});
++
++it("hides Immich while loading and when the check fails", async () => {
++  let fail: (value: Error) => void = () => {};
++  getImmichStatus.mockImplementation(() => new Promise((_, rej) => { fail = rej; }));
++  render(<ToolRail workspaceId="ws-1" />);
++  expect(button()).toBeNull();
++  await act(async () => fail(new Error("offline")));
++  expect(button()).toBeNull();
++});
++
++it("shows Immich directly after Stock when connected", async () => {
++  getImmichStatus.mockResolvedValue({ available: true, connected: true });
++  render(<ToolRail workspaceId="ws-1" />);
++  await waitFor(() => expect(button()).toBeTruthy());
++  const labels = screen.getAllByRole("button").map((b) => b.textContent);
++  expect(labels[labels.indexOf("Stock") + 1]).toBe("Immich");
++});
++
++it("closes the panel when the connection is gone", async () => {
++  getImmichStatus.mockResolvedValueOnce({ available: true, connected: true }).mockResolvedValue({ available: true, connected: false });
++  render(<ToolRail workspaceId="ws-1" />);
++  await waitFor(() => expect(button()).toBeTruthy());
++  fireEvent.click(button()!);
++  expect(screen.getByTestId("immich-panel")).toBeTruthy();
++  await act(async () => disconnected());
++  expect(screen.queryByTestId("immich-panel")).toBeNull();
++  expect(button()).toBeNull();
++});
+diff --git a/frontend/src/components/editor/ToolRail.tsx b/frontend/src/components/editor/ToolRail.tsx
+index 169b82dc697481ad7309c6aeb32fe2e02ea769bb..15844f9c462ade660e9f5f6f1f3e6efd55a1cde8 100644
+--- a/frontend/src/components/editor/ToolRail.tsx
++++ b/frontend/src/components/editor/ToolRail.tsx
+@@ -1,19 +1,21 @@
+ // Tool rail + the active slide-out panel (a bottom tab bar and bottom sheet
+ // on a phone in portrait). Switches
+-// between Elements, Text, Uploads, Stock, and Layers.
++// between Elements, Text, Uploads, Stock, the user's own Immich, and Layers.
+ 
+ import { useCallback, useEffect, useState } from "react";
+-import { Shapes, Type, Upload, ImagePlus, Layers, Sparkles, LayoutGrid, LayoutTemplate, Palette, X } from "lucide-react";
++import { Shapes, Type, Upload, ImagePlus, Images, Layers, Sparkles, LayoutGrid, LayoutTemplate, Palette, X } from "lucide-react";
+ import { LayerPanel } from "./LayerPanel";
+ import { ReadingOrderPane } from "./ReadingOrderPane";
+ import { ElementsPanel, TextPanel, UploadsPanel, StockPanel, AppsPanel, AiPanel, TemplatesPanel, PanelShell } from "./EditorPanels";
+ import { BrandPanel } from "./BrandPanel";
++import { ImmichPanel } from "./ImmichPanel";
+ import { useEditorFileDropTarget } from "./EditorFileDrop";
+ import { subscribeAiBusy } from "@/lib/aiRequests";
++import { useImmichStatus } from "@/lib/immich";
+ import { useEditor } from "@/store/editor";
+ import { tr } from "@/lib/i18n";
+ 
+-type Tool = "templates" | "elements" | "text" | "ai" | "uploads" | "stock" | "apps" | "brand" | "layers";
++type Tool = "templates" | "elements" | "text" | "ai" | "uploads" | "stock" | "immich" | "apps" | "brand" | "layers";
+ 
+ const tools = (): { id: Tool; icon: typeof Shapes; label: string }[] => [
+   { id: "templates", icon: LayoutTemplate, label: tr("editor.templates") },
+@@ -22,6 +24,7 @@ const tools = (): { id: Tool; icon: typeof Shapes; label: string }[] => [
+   { id: "ai", icon: Sparkles, label: "AI" },
+   { id: "uploads", icon: Upload, label: tr("editor.uploads") },
+   { id: "stock", icon: ImagePlus, label: tr("editor.stock") },
++  { id: "immich", icon: Images, label: tr("editor.immich") },
+   { id: "apps", icon: LayoutGrid, label: tr("editor.apps") },
+   { id: "brand", icon: Palette, label: tr("editor.brand") },
+   { id: "layers", icon: Layers, label: tr("editor.layers") },
+@@ -30,7 +33,7 @@ const tools = (): { id: Tool; icon: typeof Shapes; label: string }[] => [
+ // Tools whose panels exist to insert something: on a phone the sheet closes
+ // once the insert lands, so the new element is visible instead of hidden
+ // under the sheet that created it.
+-const INSERT_TOOLS: ReadonlySet<Tool> = new Set(["templates", "elements", "text", "uploads", "stock", "apps"]);
++const INSERT_TOOLS: ReadonlySet<Tool> = new Set(["templates", "elements", "text", "uploads", "stock", "immich", "apps"]);
+ 
+ export function ToolRail({
+   workspaceId,
+@@ -120,6 +123,14 @@ export function ToolRail({
+     }, []),
+   );
+ 
++  // Offered only to a user who connected Immich in the settings.
++  const { status: immich, refresh: refreshImmich } = useImmichStatus();
++  const immichConnected = !!immich?.available && immich.connected;
++  const onImmichDisconnected = useCallback(() => {
++    setActive((cur) => (cur === "immich" ? null : cur));
++    refreshImmich();
++  }, [refreshImmich]);
++
+   // On narrow screens the slide-out panel floats over the canvas (absolute,
+   // positioned just right of the rail) instead of consuming layout width, so the
+   // canvas keeps usable space. At lg+ it sits inline and pushes the canvas. The
+@@ -133,6 +144,7 @@ export function ToolRail({
+       case "text": return <TextPanel />;
+       case "uploads": return <UploadsPanel workspaceId={workspaceId} droppedFiles={droppedFiles} onDroppedFilesConsumed={() => setDroppedFiles(null)} />;
+       case "stock": return <StockPanel workspaceId={workspaceId} />;
++      case "immich": return immichConnected ? <ImmichPanel workspaceId={workspaceId} onDisconnected={onImmichDisconnected} /> : null;
+       case "apps": return <AppsPanel />;
+       case "brand": return <BrandPanel workspaceId={workspaceId} />;
+       case "layers": return <PanelShell title={tr("editor.layers")}><LayersTabs /></PanelShell>;
+@@ -140,7 +152,7 @@ export function ToolRail({
+     }
+   })();
+ 
+-  const visibleTools = tools().filter((t) => kind === "design" || t.id !== "templates");
++  const visibleTools = tools().filter((t) => (kind === "design" || t.id !== "templates") && (t.id !== "immich" || immichConnected));
+   const toolLabel = (t: { id: Tool; label: string }) =>
+     t.id === "ai" && aiBusy ? tr("editor.ai_working") : active === t.id ? `Hide ${t.label}` : `Open ${t.label}`;
+   const busyDot = (
+diff --git a/frontend/src/components/settings/ImmichSettings.test.tsx b/frontend/src/components/settings/ImmichSettings.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..480b0f846a088bf80ad932f5eb7963d993752488
+--- /dev/null
++++ b/frontend/src/components/settings/ImmichSettings.test.tsx
+@@ -0,0 +1,128 @@
++// @vitest-environment jsdom
++
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
++import { ApiError, type ImmichStatus } from "@hc/sdk";
++
++const known = {
++  getImmichStatus: vi.fn<() => Promise<ImmichStatus>>(),
++  connectImmich: vi.fn<(key: string) => Promise<ImmichStatus>>(),
++  disconnectImmich: vi.fn<() => Promise<void>>(),
++};
++// SettingsApp loads several unrelated records on mount; those stay unanswered.
++const oc = new Proxy(known, {
++  get: (t, name) => (name in t ? t[name as keyof typeof t] : () => new Promise(() => {})),
++});
++vi.mock("@/lib/sdk", () => ({ oc, resolveAssetUrl: (u: string) => u, ssoLinkUrl: () => "" }));
++
++const toast = { success: vi.fn(), error: vi.fn(), info: vi.fn() };
++vi.mock("@/components/ui/Toast", () => ({ useToast: () => toast }));
++
++const confirmAction = vi.fn<() => Promise<boolean>>();
++vi.mock("@/lib/promptDialog", () => ({ confirmAction }));
++
++vi.mock("next/router", () => ({ useRouter: () => ({ isReady: true, query: {}, push: vi.fn(), replace: vi.fn() }) }));
++vi.mock("@/lib/push", () => ({ getPushState: () => new Promise(() => {}), enablePush: vi.fn(), disablePush: vi.fn() }));
++const auth = { user: { id: "u1", name: "Ada", email: "ada@example.com" } };
++vi.mock("@/store/auth", () => ({ useAuth: (pick: (s: typeof auth) => unknown) => pick(auth) }));
++
++const { ImmichSettings } = await import("./ImmichSettings");
++const { SettingsApp } = await import("./SettingsApp");
++
++const field = () => screen.findByLabelText<HTMLInputElement>("Immich API key");
++
++beforeEach(() => {
++  cleanup();
++  vi.resetAllMocks();
++  known.getImmichStatus.mockResolvedValue({ available: true, connected: false });
++  known.disconnectImmich.mockResolvedValue(undefined);
++  confirmAction.mockResolvedValue(true);
++});
++
++describe("ImmichSettings", () => {
++  it("connects, clears the field and shows Connected", async () => {
++    known.connectImmich.mockResolvedValue({ available: true, connected: true });
++    render(<ImmichSettings />);
++    fireEvent.change(await field(), { target: { value: " my-key " } });
++    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
++    expect(await screen.findByText("Connected")).toBeTruthy();
++    expect(known.connectImmich).toHaveBeenCalledWith("my-key");
++    expect((await field()).value).toBe("");
++  });
++
++  it("names missing permissions and does not show Connected", async () => {
++    known.connectImmich.mockResolvedValue({ available: true, connected: false, missing: ["album.read"] });
++    render(<ImmichSettings />);
++    fireEvent.change(await field(), { target: { value: "weak" } });
++    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
++    expect((await screen.findByRole("alert")).textContent).toContain("album.read");
++    expect(screen.queryByText("Connected")).toBeNull();
++  });
++
++  it("says that the earlier key stays when a replacement lacks permissions", async () => {
++    known.getImmichStatus.mockResolvedValue({ available: true, connected: true });
++    known.connectImmich.mockResolvedValue({ available: true, connected: true, missing: ["asset.view"] });
++    render(<ImmichSettings />);
++    fireEvent.change(await field(), { target: { value: "weak" } });
++    fireEvent.click(screen.getByRole("button", { name: "Replace key" }));
++    expect((await screen.findByRole("alert")).textContent).toContain("asset.view");
++    expect(screen.getByText("Connected")).toBeTruthy();
++    expect(toast.success).not.toHaveBeenCalled();
++  });
++
++  it("shows why Immich refused a key and keeps what was typed", async () => {
++    known.connectImmich.mockRejectedValue(new ApiError(409, "/v1/me/immich", { code: "immich_key_invalid" }));
++    render(<ImmichSettings />);
++    fireEvent.change(await field(), { target: { value: "typo" } });
++    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
++    expect((await screen.findByRole("alert")).textContent).toMatch(/key/i);
++    expect((await field()).value).toBe("typo");
++  });
++
++  it("never shows a stored key", async () => {
++    known.getImmichStatus.mockResolvedValue({ available: true, connected: true });
++    const { container } = render(<ImmichSettings />);
++    await screen.findByText("Connected");
++    for (const input of container.querySelectorAll("input")) expect(input.value).toBe("");
++    expect((await field()).type).toBe("password");
++  });
++
++  it("asks before disconnecting", async () => {
++    known.getImmichStatus.mockResolvedValue({ available: true, connected: true });
++    confirmAction.mockResolvedValueOnce(false);
++    render(<ImmichSettings />);
++    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
++    await waitFor(() => expect(confirmAction).toHaveBeenCalledTimes(1));
++    expect(known.disconnectImmich).not.toHaveBeenCalled();
++    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
++    expect(await screen.findByText("Not connected")).toBeTruthy();
++    expect(known.disconnectImmich).toHaveBeenCalledTimes(1);
++  });
++
++  it("links to the source of this modified version", async () => {
++    render(<ImmichSettings />);
++    await field();
++    expect(screen.getByRole("link", { name: /source/i }).getAttribute("href")).toBe("https://github.com/sebgad/podman-images");
++  });
++
++  it("says so when the status cannot be loaded", async () => {
++    known.getImmichStatus.mockRejectedValue(new Error("offline"));
++    render(<ImmichSettings />);
++    expect(await screen.findByRole("alert")).toBeTruthy();
++  });
++});
++
++describe("the Immich tab in the settings", () => {
++  it("is offered when the server knows an Immich address", async () => {
++    render(<SettingsApp tab={null} />);
++    expect(await screen.findByRole("button", { name: "Immich" })).toBeTruthy();
++  });
++
++  it("is left out when it does not", async () => {
++    known.getImmichStatus.mockResolvedValue({ available: false, connected: false });
++    render(<SettingsApp tab={null} />);
++    await waitFor(() => expect(known.getImmichStatus).toHaveBeenCalled());
++    expect(screen.getByRole("button", { name: "Account" })).toBeTruthy();
++    expect(screen.queryByRole("button", { name: "Immich" })).toBeNull();
++  });
++});
+diff --git a/frontend/src/components/settings/ImmichSettings.tsx b/frontend/src/components/settings/ImmichSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed64cb78f2aa8fda3c2ae64639ef9eaa443f379b
+--- /dev/null
++++ b/frontend/src/components/settings/ImmichSettings.tsx
+@@ -0,0 +1,124 @@
++// Connecting the signed-in user's own Immich library. The key is checked with
++// Immich before it is stored and never comes back from the server, so the
++// field is always empty and only ever sets a new key.
++
++import { useState, type FormEvent } from "react";
++import type { ImmichStatus } from "@hc/sdk";
++import { oc } from "@/lib/sdk";
++import { useImmichStatus } from "@/lib/immich";
++import { confirmAction } from "@/lib/promptDialog";
++import { userMessage } from "@/lib/errors";
++import { tr } from "@/lib/i18n";
++import { Button } from "@/components/ui/Button";
++import { Input } from "@/components/ui/Input";
++import { Spinner } from "@/components/ui/Spinner";
++import { useToast } from "@/components/ui/Toast";
++
++// i18n-ignore: permission names exactly as Immich lists them.
++const PERMISSIONS = ["asset.read", "asset.view", "asset.download", "album.read"];
++const SOURCE_URL = "https://github.com/sebgad/podman-images";
++
++export function ImmichSettings() {
++  const toast = useToast();
++  const loaded = useImmichStatus();
++  // The answer to a connect or disconnect replaces what was loaded.
++  const [answer, setAnswer] = useState<ImmichStatus | null>(null);
++  const [apiKey, setApiKey] = useState("");
++  const [busy, setBusy] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const status = answer ?? loaded.status;
++
++  async function connect(e: FormEvent) {
++    e.preventDefault();
++    setBusy(true);
++    setError(null);
++    try {
++      const next = await oc.connectImmich(apiKey.trim());
++      setAnswer(next);
++      if (next.missing?.length) {
++        setError(tr("settings.immich_missing_permissions", { permissions: next.missing.join(", ") }));
++        return;
++      }
++      setApiKey("");
++      toast.success(tr("settings.immich_connected"));
++    } catch (err) {
++      setError(userMessage(err, tr("errors.api_immich_failed")));
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  async function disconnect() {
++    const ok = await confirmAction({
++      title: tr("settings.immich_disconnect_title"),
++      message: tr("settings.immich_disconnect_message"),
++      confirmText: tr("settings.disconnect"),
++      danger: true,
++    });
++    if (!ok) return;
++    setBusy(true);
++    setError(null);
++    try {
++      await oc.disconnectImmich();
++      setAnswer({ available: true, connected: false });
++    } catch (err) {
++      setError(userMessage(err, tr("errors.api_immich_failed")));
++    } finally {
++      setBusy(false);
++    }
++  }
++
++  return (
++    <section className="rounded-2xl border border-neutral-200 bg-surface p-6 shadow-sm">
++      <h2 className="text-sm font-semibold text-neutral-900">{tr("settings.immich")}</h2>
++      <p className="mt-1 text-sm text-neutral-500">{tr("settings.immich_description")}</p>
++      <div className="mt-5">
++        {loaded.failed && !status ? (
++          <p role="alert" className="text-sm text-red-600">{tr("settings.immich_load_failed")}</p>
++        ) : !status ? (
++          <div className="grid place-items-center py-10 text-neutral-400"><Spinner /></div>
++        ) : !status.available ? (
++          <p className="text-sm text-neutral-600">{tr("errors.api_immich_not_configured")}</p>
++        ) : (
++          <>
++            <div className="flex flex-wrap items-center justify-between gap-3">
++              <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium ${status.connected ? "bg-green-50 text-green-700" : "bg-neutral-100 text-neutral-500"}`}>
++                {status.connected ? tr("settings.connected") : tr("settings.not_connected")}
++              </span>
++              {status.connected && (
++                <Button variant="ghost" disabled={busy} onClick={() => void disconnect()}>{tr("settings.disconnect")}</Button>
++              )}
++            </div>
++            <div className="mt-4 rounded-xl bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-600">
++              <p>{tr("settings.immich_key_hint")}</p>
++              <ul className="mt-2 flex flex-wrap gap-1.5">
++                {PERMISSIONS.map((p) => (
++                  <li key={p}><code className="rounded bg-surface px-1.5 py-0.5 text-neutral-800">{p}</code></li>
++                ))}
++              </ul>
++            </div>
++            <form className="mt-4 flex flex-col gap-3" onSubmit={(e) => void connect(e)}>
++              <Input
++                label={tr("settings.immich_api_key")}
++                type="password"
++                autoComplete="off"
++                value={apiKey}
++                onChange={(e) => setApiKey(e.target.value)}
++              />
++              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
++              <div>
++                <Button type="submit" disabled={busy || !apiKey.trim()}>
++                  {busy ? tr("settings.working") : status.connected ? tr("settings.immich_replace_key") : tr("settings.connect")}
++                </Button>
++              </div>
++            </form>
++          </>
++        )}
++      </div>
++      <p className="mt-5 border-t border-neutral-100 pt-4 text-xs text-neutral-500">
++        {tr("settings.immich_modified_version")}{" "}
++        <a href={SOURCE_URL} target="_blank" rel="noreferrer" className="font-medium text-brand-ink hover:underline">{tr("settings.immich_source_code")}</a>
++      </p>
++    </section>
++  );
++}
+diff --git a/frontend/src/components/settings/SettingsApp.tsx b/frontend/src/components/settings/SettingsApp.tsx
+index 69477da53e817fdfc1d58d5c954883e6e65c0ad6..08b26b0c017f117528d649b472fd8bd42b774792 100644
+--- a/frontend/src/components/settings/SettingsApp.tsx
++++ b/frontend/src/components/settings/SettingsApp.tsx
+@@ -1,12 +1,12 @@
+ // Account settings page (replaces the old Security modal). One destination with
+-// four sections: Account (profile + your data), Security (2FA + sessions),
+-// Notifications (email/push preferences), and AI provider (a personal key). Reached from the avatar menu's single
+-// "Settings" entry.
++// five sections: Account (profile + your data), Security (2FA + sessions),
++// Notifications (email/push preferences), AI provider (a personal key), and Immich (when the server has
++// one). Reached from the avatar menu's single "Settings" entry.
+ 
+ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+ import { useRouter } from "next/router";
+ import QRCode from "qrcode";
+-import { Bell, BellRing, Check, ChevronLeft, Contrast, Copy, Download, Gauge, KeyRound, LogOut, Moon, MonitorSmartphone, ShieldCheck, Sparkles, Sun, Trash2, User as UserIcon } from "lucide-react";
++import { Bell, BellRing, Check, ChevronLeft, Contrast, Copy, Download, Gauge, Images, KeyRound, LogOut, Moon, MonitorSmartphone, ShieldCheck, Sparkles, Sun, Trash2, User as UserIcon } from "lucide-react";
+ import { ApiError, type MfaEnrollment, type NotificationType, type SessionInfo, type TimeFormat, type WeekStart } from "@hc/sdk";
+ import { oc, ssoLinkUrl } from "@/lib/sdk";
+ import { browserTimezone } from "@/lib/datetime";
+@@ -23,6 +23,8 @@ import { Input } from "@/components/ui/Input";
+ import { Modal } from "@/components/ui/Modal";
+ import { settingsPath, type SettingsTab } from "./tabs";
+ import { PersonalAiSettings } from "./PersonalAiSettings";
++import { ImmichSettings } from "./ImmichSettings";
++import { useImmichStatus } from "@/lib/immich";
+ import { tr } from "@/lib/i18n";
+ import { apiCodeMessage, CodedError, userMessage } from "@/lib/errors";
+ 
+@@ -37,6 +39,7 @@ const tabs = (): { id: Tab; label: string; icon: typeof UserIcon }[] => [
+   { id: "security", label: tr("settings.security"), icon: ShieldCheck },
+   { id: "notifications", label: tr("settings.notifications"), icon: Bell },
+   { id: "ai", label: tr("settings.ai_provider"), icon: Sparkles },
++  { id: "immich", label: tr("settings.immich"), icon: Images },
+ ];
+ 
+ // A small, friendly set of UI languages. The user's current locale is added if
+@@ -120,6 +123,7 @@ export function SettingsApp({ tab: urlTab }: { tab: SettingsTab | null }) {
+   const logout = useAuth((s) => s.logout);
+   const deleteAccount = useAuth((s) => s.deleteAccount);
+   const enabled = !!user?.mfaEnabled;
++  const immichAvailable = !!useImmichStatus().status?.available;
+ 
+   // The active tab comes from the URL (one static page per tab; see
+   // pages/settings/[[...tab]].tsx), so tabs are deep-linkable and survive a
+@@ -464,7 +468,7 @@ export function SettingsApp({ tab: urlTab }: { tab: SettingsTab | null }) {
+       <div className="mx-auto grid max-w-4xl grid-cols-[minmax(0,1fr)] gap-8 px-4 py-8 sm:px-6 sm:py-10 md:grid-cols-[12rem_minmax(0,1fr)]">
+         {/* Sub-nav */}
+         <nav className="oc-scroll-none -mx-1 flex gap-1 overflow-x-auto px-1 md:mx-0 md:flex-col md:overflow-visible md:px-0">
+-          {tabs().map((t) => (
++          {tabs().filter((t) => t.id !== "immich" || immichAvailable).map((t) => (
+             <button
+               key={t.id}
+               onClick={() => gotoTab(t.id)}
+@@ -735,6 +739,7 @@ export function SettingsApp({ tab: urlTab }: { tab: SettingsTab | null }) {
+           )}
+ 
+           {tab === "ai" && <PersonalAiSettings />}
++          {tab === "immich" && <ImmichSettings />}
+         </main>
+       </div>
+ 
+diff --git a/frontend/src/components/settings/tabs.ts b/frontend/src/components/settings/tabs.ts
+index 952557f5e1e398fe12390779cdfb577b0bd901d7..02766dcd04e2186acc47be4ee8ffa461a20d6c0a 100644
+--- a/frontend/src/components/settings/tabs.ts
++++ b/frontend/src/components/settings/tabs.ts
+@@ -3,7 +3,7 @@
+ // of the (client-only) SettingsApp so the page can import it for
+ // getStaticPaths without pulling the whole settings UI into the page bundle.
+ 
+-export const settingsTabs = ["account", "security", "notifications", "ai"] as const;
++export const settingsTabs = ["account", "security", "notifications", "ai", "immich"] as const;
+ 
+ export type SettingsTab = (typeof settingsTabs)[number];
+ 
+@@ -12,6 +12,7 @@ export const settingsTabTitles: Record<SettingsTab, string> = {
+   security: "Security settings",
+   notifications: "Notification settings",
+   ai: "AI provider settings",
++  immich: "Immich settings",
+ };
+ 
+ /** Route for a tab; account lives at the bare /settings path. */
+diff --git a/frontend/src/lib/immich.ts b/frontend/src/lib/immich.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e355470aa7f306fd5a0a1b196978f6ac54c78d4
+--- /dev/null
++++ b/frontend/src/lib/immich.ts
+@@ -0,0 +1,28 @@
++// The signed-in user's own Immich library: whether it is connected, and where
++// its thumbnails come from. The key stays on the server; the browser only ever
++// talks to our API.
++
++import { useCallback, useEffect, useState } from "react";
++import type { ImmichStatus } from "@hc/sdk";
++import { oc, resolveAssetUrl } from "@/lib/sdk";
++
++/** The connection state. `status` is null while loading and after a failure;
++ *  `failed` tells the two apart. */
++export function useImmichStatus(): { status: ImmichStatus | null; failed: boolean; refresh: () => void } {
++  const [state, setState] = useState<{ status: ImmichStatus | null; failed: boolean }>({ status: null, failed: false });
++  const [rev, setRev] = useState(0);
++  useEffect(() => {
++    let active = true;
++    oc.getImmichStatus().then(
++      (status) => { if (active) setState({ status, failed: false }); },
++      () => { if (active) setState({ status: null, failed: true }); },
++    );
++    return () => { active = false; };
++  }, [rev]);
++  const refresh = useCallback(() => setRev((r) => r + 1), []);
++  return { ...state, refresh };
++}
++
++export function immichThumbUrl(photoId: string): string {
++  return resolveAssetUrl(`/api/v1/immich/photos/${encodeURIComponent(photoId)}/thumb`);
++}
+diff --git a/frontend/src/locales/en.json b/frontend/src/locales/en.json
+index 1d01fd233c3dcaf7bb10be24509241222f8559f6..a0362dc6d8d6cd2e1e84a2035f92454c4d4dfab4 100644
+--- a/frontend/src/locales/en.json
++++ b/frontend/src/locales/en.json
+@@ -725,6 +725,16 @@
+   "editor.ai_provider_connected_by_an_admin": "AI is connected ({provider}). Only a workspace admin can change it.",
+   "editor.ai_provider_reset": "AI provider reset. This workspace has no provider connected.",
+   "editor.ai_provider_saved": "AI provider saved.",
++  "editor.immich": "Immich",
++  "editor.immich_album_count": "Photos: {count}",
++  "editor.immich_album_count_shared": "Photos: {count} · Shared",
++  "editor.immich_albums": "Albums",
++  "editor.immich_all_albums": "All albums",
++  "editor.immich_no_albums": "No albums yet.",
++  "editor.immich_no_photos": "No photos yet.",
++  "editor.immich_no_results": "No photos found.",
++  "editor.immich_reconnect": "Reconnect Immich",
++  "editor.immich_search_placeholder": "Describe a photo, e.g. beach sunset",
+   "editor.test_connection": "Test connection",
+   "editor.testing_connection": "Testing connection...",
+   "editor.connection_works": "Connection works: {provider} answered.",
+@@ -3210,6 +3220,14 @@
+   "errors.api_generation_rate_limited": "Generation budget exceeded; wait a moment and try again.",
+   "errors.api_image_provider_incapable": "That provider cannot generate images. Choose one that can, such as OpenAI or Together AI.",
+   "errors.api_image_provider_key_required": "The image provider needs its own API key. Enter it and save again.",
++  "errors.api_immich_failed": "Something went wrong with Immich on the server.",
++  "errors.api_immich_forbidden": "Your Immich API key is missing a permission.",
++  "errors.api_immich_key_invalid": "Immich does not accept this API key.",
++  "errors.api_immich_not_configured": "Immich is not set up on this server.",
++  "errors.api_immich_not_connected": "Connect Immich in your settings first.",
++  "errors.api_immich_photo_not_found": "This photo is no longer in Immich.",
++  "errors.api_immich_photo_unsupported": "This photo can't be used in a design.",
++  "errors.api_immich_unreachable": "Immich is not responding.",
+   "errors.api_import_too_large": "This file is too large to import.",
+   "errors.api_internal_error": "Something went wrong on our end. Please try again in a moment.",
+   "errors.api_invalid_api_key": "This API key is invalid or has been revoked.",
+@@ -3590,6 +3608,18 @@
+   "settings.high_contrast": "High contrast",
+   "settings.how_the_hycanvas_interface_looks_on_this_dev": "How the HyCanvas interface looks on this device. Your designs are never restyled.",
+   "settings.i_have_saved_these_recovery_codes": "I have saved these recovery codes.",
++  "settings.immich": "Immich",
++  "settings.immich_api_key": "Immich API key",
++  "settings.immich_connected": "Immich connected",
++  "settings.immich_description": "Use the photos in your own Immich library in your designs. Only you can browse them here.",
++  "settings.immich_disconnect_message": "Your key is deleted here. Photos already placed in designs stay.",
++  "settings.immich_disconnect_title": "Disconnect Immich?",
++  "settings.immich_key_hint": "In Immich, open Account settings, then API keys, and create a key with these permissions:",
++  "settings.immich_load_failed": "Couldn't load your Immich connection. Reload the page to try again.",
++  "settings.immich_missing_permissions": "The key was not saved. It is missing these permissions: {permissions}",
++  "settings.immich_modified_version": "This is a modified version of HyCanvas.",
++  "settings.immich_replace_key": "Replace key",
++  "settings.immich_source_code": "Source code",
+   "settings.in_app_notifications_are_always_on_choose_wh": "In-app notifications are always on. Choose what also emails or pushes to you.",
+   "settings.interface_theme": "Interface theme",
+   "settings.keep_a_password_on_your_account_so_you_are_n": "Keep a password on your account so you are not locked out if SSO becomes unavailable.",
+diff --git a/packages/sdk/src/index.ts b/packages/sdk/src/index.ts
+index fda8319930f11069464a40f942aab6b3e603ec83..d42c51eb1a0ece438c3fb28fd7525b9e5311879c 100644
+--- a/packages/sdk/src/index.ts
++++ b/packages/sdk/src/index.ts
+@@ -909,6 +909,35 @@ export interface UploadedAsset {
+   createdAt: string;
+ }
+ 
++/** The signed-in user's Immich connection. The key itself is never returned. */
++export interface ImmichStatus {
++  /** The server knows an Immich address. */
++  available: boolean;
++  connected: boolean;
++  /** Permissions a refused key lacks; the key was not stored. */
++  missing?: string[];
++}
++
++export interface ImmichPhoto {
++  id: string;
++  filename: string;
++  takenAt: string;
++}
++
++export interface ImmichPhotoPage {
++  items: ImmichPhoto[];
++  /** Pass back as `next` for the following page; absent on the last one. */
++  next?: string;
++}
++
++export interface ImmichAlbum {
++  id: string;
++  name: string;
++  count: number;
++  coverId?: string;
++  shared: boolean;
++}
++
+ export interface AssetFolder {
+   id: string;
+   workspaceId: string;
+@@ -2352,6 +2381,32 @@ export class HyCanvasClient {
+   importAssetFromUrl(workspaceId: string, url: string, folderId?: string | null): Promise<UploadedAsset> {
+     return this.request("POST", `/v1/workspaces/${workspaceId}/assets/from-url`, { url, folderId });
+   }
++  // --- the user's own Immich library -------------------------------
++  getImmichStatus(): Promise<ImmichStatus> {
++    return this.request("GET", "/v1/me/immich");
++  }
++  /** Check a key with Immich and store it. With `missing` set it was not stored. */
++  connectImmich(apiKey: string): Promise<ImmichStatus> {
++    return this.request("PUT", "/v1/me/immich", { apiKey });
++  }
++  disconnectImmich(): Promise<void> {
++    return this.request("DELETE", "/v1/me/immich");
++  }
++  immichPhotos(q: { text?: string; albumId?: string; next?: string } = {}): Promise<ImmichPhotoPage> {
++    const params = new URLSearchParams();
++    if (q.text) params.set("q", q.text);
++    if (q.albumId) params.set("albumId", q.albumId);
++    if (q.next) params.set("next", q.next);
++    const qs = params.toString();
++    return this.request("GET", `/v1/immich/photos${qs ? `?${qs}` : ""}`);
++  }
++  immichAlbums(): Promise<ImmichAlbum[]> {
++    return this.request("GET", "/v1/immich/albums");
++  }
++  /** Copy one photo from the user's Immich into a workspace's uploads. */
++  importFromImmich(workspaceId: string, photoId: string): Promise<UploadedAsset> {
++    return this.request("POST", `/v1/workspaces/${workspaceId}/assets/from-immich`, { photoId });
++  }
+   /** Rename, move-to-folder, and/or set tags on an asset. */
+   updateAsset(id: string, patch: { filename?: string; folderId?: string | null; tags?: string[] }): Promise<UploadedAsset> {
+     return this.request("PATCH", `/v1/assets/${id}`, patch);

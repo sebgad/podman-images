@@ -12,6 +12,10 @@
 
 TARGET_FILES=("build.sh" "push.sh" "check.sh")
 
+# Built after all others: it compiles for a long time, and if it runs out of
+# memory or time, the others are already published.
+LAST="hycanvas-immich/"
+
 # Runs from its own directory, so it works from anywhere.
 cd "$(dirname "$0")" || exit 1
 
@@ -32,7 +36,12 @@ podman image prune -f -a
 
 failed=()
 
+dirs=()
 for dir in */ ; do
+    [ "$dir" = "$LAST" ] || dirs+=("$dir")
+done
+
+for dir in "${dirs[@]}" "$LAST"; do
     [ -d "$dir" ] || continue
     image=${dir%/}
 
