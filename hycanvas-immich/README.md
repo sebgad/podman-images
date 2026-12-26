@@ -57,6 +57,17 @@ the trivy report of the new image. If it still lists Go modules, make the patch 
 The runtime image is Alpine, not Debian 12 as upstream: Debian 12 ships ffmpeg 5.1 with
 hundreds of known vulnerabilities and no fixes for them.
 
+## Colours
+
+[patches/porchlight-theme.patch](patches/porchlight-theme.patch) gives the app the
+colours of the homelab's Porchlight brand kit: blue and indigo instead of plum, slate
+greys in dark mode, and matching icons. It changes looks only, no data and no designs;
+delete the file to get upstream's colours back.
+
+The values are in `frontend/src/theme.config.mjs`. When the patch no longer applies to a
+new release, solve the conflicts as [below](#when-a-patch-no-longer-fits), in that file
+first. Then run `node scripts/gen-theme.mjs`, which writes the generated files anew.
+
 ## Build
 
 `build.sh` takes the newest `v0.4.*` release, applies the patches, runs the
