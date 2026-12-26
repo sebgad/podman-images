@@ -4,7 +4,7 @@
 panel in the editor. Every user connects their own Immich with their own API key in
 the settings; photos they place are copied into HyCanvas' uploads. Published as
 `docker.io/sebgad/hycanvas-immich`, tagged `0.4` and with the exact version, for
-example `v0.4.1-immich`. It also fixes three security holes of the release, see
+example `v0.4.1-immich`. It also fixes four security holes of the release, see
 [below](#security-fixes).
 
 The complete source is the upstream release named by the version, plus
@@ -26,7 +26,7 @@ to `docker.io/hycanvas/hycanvas:0.4` works.
 ## Security fixes
 
 [patches/security-fixes.patch](patches/security-fixes.patch) is independent of the
-Immich panel and closes three holes in v0.4.1:
+Immich panel and closes four holes in v0.4.1:
 
 - **Account takeover without a login.** Without SMTP, password reset and sign-in links
   could be read by anyone at `/api/v1/auth/dev/outbox` unless cookies were `Secure`.
@@ -38,6 +38,8 @@ Immich panel and closes three holes in v0.4.1:
 - **Any user could crash the server** with a small crafted `.xlsx` or an oversized page.
   Text extraction and server-side PNG, JPG and MP4 rendering now have limits. A page
   over 150 megapixels at the requested scale is refused with an error.
+- **API keys could hand out edit access.** A key with only the `export` scope could
+  create an edit link. That now needs the `write` scope too, over REST and MCP.
 
 [patches/npm-updates.patch](patches/npm-updates.patch) raises the npm packages with known
 vulnerabilities in v0.4.1 (vite, ws, parse5, semver) to their fixed versions. When it no

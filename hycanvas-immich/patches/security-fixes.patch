@@ -61,6 +61,33 @@ index 3694eae0db2a83b4f49d01eb0e08484a505628a3..22300e5ae301c632951584b3d1aab756
  			Auth:          authPolicy,
  			Captcha:       captchaVerifier,
  			CaptchaConfig: captchaCfg,
+diff --git a/backend/internal/httpapi/agentedits.go b/backend/internal/httpapi/agentedits.go
+index ef4616916a36e921a7ba9db83646a3f52b3cee31..3733a225e77c397e933c2955ace0b180e924ca7f 100644
+--- a/backend/internal/httpapi/agentedits.go
++++ b/backend/internal/httpapi/agentedits.go
+@@ -361,3 +361,10 @@ func appliedAgentEditHandler(d agentEditDeps, acct *accounts.Service, sh *sharin
+ 
+ // keyHasWrite is the MCP tool's scope gate.
+ func keyHasWrite(k *apikeys.KeyInfo) bool { return k != nil && k.HasScope(apikeys.ScopeWrite) }
++
++// keyMayCreateLink gates share links created with an API key: an edit link lets
++// its holder change the design, so it takes the write scope on top of export.
++// Without a key (a signed-in person) the sharing service alone decides.
++func keyMayCreateLink(k *apikeys.KeyInfo, mode string) bool {
++	return k == nil || mode != "edit" || k.HasScope(apikeys.ScopeWrite)
++}
+diff --git a/backend/internal/httpapi/apidocs.go b/backend/internal/httpapi/apidocs.go
+index 4605ea0165e55ef312417f581ca6c262ccb9f760..3d5bf67d1242fad3510fa95e6b684dfd2d926c4e 100644
+--- a/backend/internal/httpapi/apidocs.go
++++ b/backend/internal/httpapi/apidocs.go
+@@ -84,6 +84,7 @@ curl -sS "$HYCANVAS/api/v1/designs/$ID/render.pdf" -H "Authorization: Bearer $HY
+ curl -sS -X POST "$HYCANVAS/api/v1/designs/$ID/links" \
+   -H "Authorization: Bearer $HYK" -H "Content-Type: application/json" \
+   -d '{"mode": "view", "label": "Investors"}'</code></pre>
++<p>An <code>"edit"</code> link also needs the <code>write</code> scope.</p>
+ <p><span class="pill">Note</span> PPTX export runs client-side in the editor today; the API's export formats are PDF and PNG.</p>
+ 
+ <h2>Themes</h2>
 diff --git a/backend/internal/httpapi/auth.go b/backend/internal/httpapi/auth.go
 index 87e7c96f9f4e69608858e174883c2b3dcc1e121d..3e1d300425ff5d10852adbf6a9bd37c0a518398f 100644
 --- a/backend/internal/httpapi/auth.go
@@ -515,6 +542,85 @@ index b03c8fcd008ed5abb1757d0bbd47eff96ae4b298..2b0e4374e5a72a343f35162e2a2d65e6
 +		t.Errorf("read %d, %d and %d bytes, want 8, 2 and none", len(a), len(b), len(again))
 +	}
 +}
+diff --git a/backend/internal/httpapi/linkscope_test.go b/backend/internal/httpapi/linkscope_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2cae14f47ad573a670f43f86ff2bb607bc93ec1e
+--- /dev/null
++++ b/backend/internal/httpapi/linkscope_test.go
+@@ -0,0 +1,50 @@
++package httpapi
++
++import (
++	"context"
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"hycanvas/backend/internal/apikeys"
++)
++
++func TestEditLinksNeedTheWriteScope(t *testing.T) {
++	export := &apikeys.KeyInfo{WorkspaceID: "ws", Scopes: []string{"export"}}
++	write := &apikeys.KeyInfo{WorkspaceID: "ws", Scopes: []string{"export", "write"}}
++	for _, tc := range []struct {
++		name string
++		key  *apikeys.KeyInfo
++		mode string
++		want bool
++	}{
++		{"export key, view link", export, "view", true},
++		{"export key, comment link", export, "comment", true},
++		{"export key, edit link", export, "edit", false},
++		{"write key, edit link", write, "edit", true},
++		{"signed-in person, edit link", nil, "edit", true},
++	} {
++		if got := keyMayCreateLink(tc.key, tc.mode); got != tc.want {
++			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
++		}
++	}
++
++	// Both doors ask before they reach the sharing service, which is nil here.
++	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"mode":"edit"}`))
++	req = req.WithContext(context.WithValue(req.Context(), apiKeyCtx{}, export))
++	rec := httptest.NewRecorder()
++	createLinkHandler(nil)(rec, req)
++	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "api_key_scope_missing") {
++		t.Errorf("REST: %d %s", rec.Code, rec.Body)
++	}
++
++	prev := apiKeyDesignWS
++	apiKeyDesignWS = func(context.Context, string) (string, error) { return "ws", nil }
++	defer func() { apiKeyDesignWS = prev }()
++	res := mcpDeps{}.callTool(httptest.NewRequest(http.MethodPost, "/mcp", nil), export, "create_share_link", json.RawMessage(`{"designId":"d","mode":"edit"}`))
++	if b, _ := json.Marshal(res); res["isError"] != true || !strings.Contains(string(b), "write") {
++		t.Errorf("MCP: %s", b)
++	}
++}
+diff --git a/backend/internal/httpapi/mcp.go b/backend/internal/httpapi/mcp.go
+index 8628bd26061104fb37becb149f930bf6b56c6d63..bd60960d7c2ff4d28b605f3ff618f1508e3e604b 100644
+--- a/backend/internal/httpapi/mcp.go
++++ b/backend/internal/httpapi/mcp.go
+@@ -301,7 +301,7 @@ func mcpToolList() []map[string]any {
+ 		},
+ 		{
+ 			"name":        "create_share_link",
+-			"description": "Create a share link for a design (view/comment/edit, optional password, expiry, and audience label for per-link analytics). Returns the share URL and the ?embed=1 iframe URL. Requires the 'export' scope.",
++			"description": "Create a share link for a design (view/comment/edit, optional password, expiry, and audience label for per-link analytics). Returns the share URL and the ?embed=1 iframe URL. Requires the 'export' scope, and for mode edit also the 'write' scope.",
+ 			"inputSchema": obj(map[string]any{
+ 				"designId":  str("The design id."),
+ 				"mode":      map[string]any{"type": "string", "enum": []string{"view", "comment", "edit"}, "description": "Defaults to view."},
+@@ -506,6 +506,9 @@ func (d mcpDeps) callTool(r *http.Request, key *apikeys.KeyInfo, name string, ar
+ 		if in.Mode == "" {
+ 			in.Mode = "view"
+ 		}
++		if !keyMayCreateLink(key, in.Mode) {
++			return toolResult("creating an edit link needs an API key with the 'write' scope", true)
++		}
+ 		link, err := d.share.CreateLink(ctx, in.DesignID, key.UserID, sharing.CreateLinkInput{
+ 			Mode: in.Mode, Password: in.Password, ExpiresAt: in.ExpiresAt, Label: in.Label,
+ 		})
 diff --git a/backend/internal/httpapi/render.go b/backend/internal/httpapi/render.go
 index c2d9f605de0795e2c9111429b7a14d15ea5ac335..20bf5750a5ca9af3a99f4524bc725dc1d700f90c 100644
 --- a/backend/internal/httpapi/render.go
@@ -562,6 +668,21 @@ index 0d7c64ba598dfa74ede0b1b376371b02e6c75871..3f52db32049aa30f7719d62e2a62ec3f
  			mountWorkspaces(api, d.Accounts)
  			mountMembers(api, d.Accounts)
  		}
+diff --git a/backend/internal/httpapi/sharing.go b/backend/internal/httpapi/sharing.go
+index efa3c60e3e0d99b18d4db8a7f87f0d3152853240..52b4bdd08f224a4301e78668beff2dd77a215c64 100644
+--- a/backend/internal/httpapi/sharing.go
++++ b/backend/internal/httpapi/sharing.go
+@@ -163,6 +163,10 @@ func createLinkHandler(sh *sharing.Service) http.HandlerFunc {
+ 			problemWithCode(w, r, http.StatusBadRequest, "Bad Request", "invalid body", "invalid_body")
+ 			return
+ 		}
++		if !keyMayCreateLink(apiKeyFrom(r.Context()), body.Mode) {
++			problemWithCode(w, r, http.StatusForbidden, "Forbidden", "creating an edit link needs an API key with the 'write' scope", "api_key_scope_missing")
++			return
++		}
+ 		u := userFrom(r.Context())
+ 		l, err := sh.CreateLink(r.Context(), chi.URLParam(r, "id"), u.ID, sharing.CreateLinkInput{Mode: body.Mode, Password: body.Password, ExpiresAt: body.ExpiresAt, RequireSignin: body.RequireSignin, Label: body.Label})
+ 		if err != nil {
 diff --git a/backend/internal/render/composite.go b/backend/internal/render/composite.go
 index f2fc3a2c7eefb75b1624f6b6e4b3c85f9f21bc71..da0098fd01f0a3ded6b84b8d7636abfce16b72cc 100644
 --- a/backend/internal/render/composite.go
