@@ -1,0 +1,481 @@
+diff --git a/backend/internal/accounts/email_e2e_test.go b/backend/internal/accounts/email_e2e_test.go
+index 640231da095fbb63cbe7daf285b041120493d9f7..7c94665e3241cd0a5d1b47b1fb0cc9353b0c2de1 100644
+--- a/backend/internal/accounts/email_e2e_test.go
++++ b/backend/internal/accounts/email_e2e_test.go
+@@ -130,7 +130,7 @@ func TestEmailEndToEndTransport(t *testing.T) {
+ 	if !strings.HasPrefix(strings.TrimSpace(gotHTML), "<!DOCTYPE html>") {
+ 		t.Fatalf("html part did not QP-decode to a document; head=%q", gotHTML[:min(60, len(gotHTML))])
+ 	}
+-	if !strings.Contains(gotHTML, "Start designing") || !strings.Contains(gotHTML, "#9B2C72") {
++	if !strings.Contains(gotHTML, "Start designing") || !strings.Contains(gotHTML, "#0369A1") {
+ 		t.Fatalf("html missing CTA or brand color")
+ 	}
+ 	if strings.Contains(gotHTML, "x=1<y") {
+diff --git a/backend/internal/platform/brand/brand_gen.go b/backend/internal/platform/brand/brand_gen.go
+index 5c0132686296c41d6d8c60f12594e6ad1553aa37..c79b29197ff0c65b5e4d967d212678cb4263922e 100644
+--- a/backend/internal/platform/brand/brand_gen.go
++++ b/backend/internal/platform/brand/brand_gen.go
+@@ -9,9 +9,9 @@ package brand
+ 
+ const (
+ 	Name          = "HyCanvas"
+-	Primary       = "#9B2C72"
+-	PrimaryDark   = "#7E2059"
+-	GradientStart = "#6D1E50"
+-	GradientMid   = "#9B2C72"
+-	GradientEnd   = "#C84B9A"
++	Primary       = "#0369A1"
++	PrimaryDark   = "#075985"
++	GradientStart = "#0B2A45"
++	GradientMid   = "#0369A1"
++	GradientEnd   = "#5661DB"
+ )
+diff --git a/frontend/public/manifest.webmanifest b/frontend/public/manifest.webmanifest
+index 6b721a33c350f3e196f26605956a0bf79f3ad29a..e8ed7d5c7fc630bb3e02be1956a954ea31f37eb9 100644
+--- a/frontend/public/manifest.webmanifest
++++ b/frontend/public/manifest.webmanifest
+@@ -7,8 +7,8 @@
+   "scope": "/",
+   "display": "standalone",
+   "display_override": ["standalone", "minimal-ui"],
+-  "background_color": "#FBF7FA",
+-  "theme_color": "#9B2C72",
++  "background_color": "#F8FAFC",
++  "theme_color": "#0369A1",
+   "icons": [
+     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+diff --git a/frontend/src/components/auth/AuthForm.tsx b/frontend/src/components/auth/AuthForm.tsx
+index 5ab7909e08b4fd9c89fcfeea07cfaccf10cbc0ce..98ab54d1b941f272d7ddc3991468625233a811ef 100644
+--- a/frontend/src/components/auth/AuthForm.tsx
++++ b/frontend/src/components/auth/AuthForm.tsx
+@@ -433,7 +433,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+           {/* Social / photo post */}
+           <div className="absolute end-2 top-0 w-40 rotate-[6deg]">
+             <div className="oc-float overflow-hidden rounded-2xl bg-surface shadow-2xl ring-1 ring-black/5" style={{ animationDelay: "1.2s" }}>
+-              <div className="grid h-24 place-items-center bg-gradient-to-br from-pink-400 via-fuchsia-500 to-brand-500 text-white"><ImageIcon size={22} /></div>
++              <div className="grid h-24 place-items-center bg-gradient-to-br from-accent-300 via-accent-500 to-brand-500 text-white"><ImageIcon size={22} /></div>
+               <div className="p-2.5"><div className="h-1.5 w-3/4 rounded bg-neutral-800" /><div className="mt-1.5 h-1.5 w-1/2 rounded bg-neutral-300" /></div>
+             </div>
+           </div>
+diff --git a/frontend/src/components/ui/CanvasBackdrop.tsx b/frontend/src/components/ui/CanvasBackdrop.tsx
+index 9812eeff584cf0e744608943d1aa1dee4a69757c..9452763e4519a7b9d27d3865dee71555cf25f509 100644
+--- a/frontend/src/components/ui/CanvasBackdrop.tsx
++++ b/frontend/src/components/ui/CanvasBackdrop.tsx
+@@ -76,7 +76,7 @@ function ArtSplash() {
+     <svg width="72" height="66" viewBox="0 0 72 66" fill="none">
+       <path
+         d="M31 5 C41 1 53 7 55 18 C57 28 65 30 66 41 C67 52 56 62 44 62 C32 62 24 56 16 49 C7 41 3 30 8 20 C12 11 21 9 31 5 Z"
+-        fill="#ec4899"
++        fill="#fbbf24"
+         opacity="0.45"
+       />
+     </svg>
+@@ -193,7 +193,7 @@ export function CanvasBackdrop({ compact = false }: { compact?: boolean }) {
+       {/* gradient blobs */}
+       <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-brand-400/30 blur-3xl" />
+       <div className="absolute -bottom-32 -right-24 h-[28rem] w-[28rem] rounded-full bg-accent-400/25 blur-3xl" />
+-      <div className="absolute left-1/2 top-1/4 h-80 w-80 -translate-x-1/2 rounded-full bg-fuchsia-300/20 blur-3xl" />
++      <div className="absolute left-1/2 top-1/4 h-80 w-80 -translate-x-1/2 rounded-full bg-accent-300/20 blur-3xl" />
+ 
+       {/* canvas dot grid, faded toward the edges */}
+       <div
+diff --git a/frontend/src/lib/theme.generated.ts b/frontend/src/lib/theme.generated.ts
+index 16130a21bf2bec81d58fccfabf8e555403e417cc..a162d876487fa088c29076ae34fafdeda52d0e3b 100644
+--- a/frontend/src/lib/theme.generated.ts
++++ b/frontend/src/lib/theme.generated.ts
+@@ -2,31 +2,31 @@
+ // Edit colors in src/theme.config.mjs, then run `npm run gen:theme`.
+ 
+ export const brand = {
+-  "50": "#FBEFF7",
+-  "100": "#F6DDEE",
+-  "200": "#EDBBDC",
+-  "300": "#E195C7",
+-  "400": "#CF67A8",
+-  "500": "#B73E88",
+-  "600": "#9B2C72",
+-  "700": "#7E2059",
+-  "800": "#681A49",
+-  "900": "#54163B",
+-  "950": "#3E1030",
++  "50": "#F0F9FF",
++  "100": "#E0F2FE",
++  "200": "#BAE6FD",
++  "300": "#7DD3FC",
++  "400": "#2190CE",
++  "500": "#0A7ABF",
++  "600": "#0369A1",
++  "700": "#075985",
++  "800": "#0C4A6E",
++  "900": "#0B3B59",
++  "950": "#082F49",
+ } as const;
+ 
+ export const accent = {
+-  "50": "#FCEAF4",
+-  "100": "#FAD5E9",
+-  "200": "#F4AFD3",
+-  "300": "#EE8FC2",
+-  "400": "#E07AB8",
+-  "500": "#D6409A",
+-  "600": "#B82F80",
+-  "700": "#8E2563",
+-  "800": "#6B1C4A",
+-  "900": "#4F1537",
+-  "950": "#350D24",
++  "50": "#EEF2FF",
++  "100": "#E0E7FF",
++  "200": "#C7D2FE",
++  "300": "#A5B4FC",
++  "400": "#818CF8",
++  "500": "#6366F1",
++  "600": "#4F46E5",
++  "700": "#4338CA",
++  "800": "#3730A3",
++  "900": "#312E81",
++  "950": "#1E1B4B",
+ } as const;
+ 
+ /** Editor canvas overlay colors (React-rendered SVG/CSS overlays; the engine
+diff --git a/frontend/src/styles/globals.css b/frontend/src/styles/globals.css
+index 0ac9e98a71a003b02f28ee0b45ea4985a91719a7..e9c21b5f596fab4531825ef8b2d2ffeb26e2eac9 100644
+--- a/frontend/src/styles/globals.css
++++ b/frontend/src/styles/globals.css
+@@ -16,29 +16,29 @@
+    class can swap values at runtime. */
+ @theme {
+   /* THEME:colors:start (generated from src/theme.config.mjs - do not edit by hand) */
+-  --color-brand-50: #FBEFF7;
+-  --color-brand-100: #F6DDEE;
+-  --color-brand-200: #EDBBDC;
+-  --color-brand-300: #E195C7;
+-  --color-brand-400: #CF67A8;
+-  --color-brand-500: #B73E88;
+-  --color-brand-600: #9B2C72;
+-  --color-brand-700: #7E2059;
+-  --color-brand-800: #681A49;
+-  --color-brand-900: #54163B;
+-  --color-brand-950: #3E1030;
+-
+-  --color-accent-50: #FCEAF4;
+-  --color-accent-100: #FAD5E9;
+-  --color-accent-200: #F4AFD3;
+-  --color-accent-300: #EE8FC2;
+-  --color-accent-400: #E07AB8;
+-  --color-accent-500: #D6409A;
+-  --color-accent-600: #B82F80;
+-  --color-accent-700: #8E2563;
+-  --color-accent-800: #6B1C4A;
+-  --color-accent-900: #4F1537;
+-  --color-accent-950: #350D24;
++  --color-brand-50: #F0F9FF;
++  --color-brand-100: #E0F2FE;
++  --color-brand-200: #BAE6FD;
++  --color-brand-300: #7DD3FC;
++  --color-brand-400: #2190CE;
++  --color-brand-500: #0A7ABF;
++  --color-brand-600: #0369A1;
++  --color-brand-700: #075985;
++  --color-brand-800: #0C4A6E;
++  --color-brand-900: #0B3B59;
++  --color-brand-950: #082F49;
++
++  --color-accent-50: #EEF2FF;
++  --color-accent-100: #E0E7FF;
++  --color-accent-200: #C7D2FE;
++  --color-accent-300: #A5B4FC;
++  --color-accent-400: #818CF8;
++  --color-accent-500: #6366F1;
++  --color-accent-600: #4F46E5;
++  --color-accent-700: #4338CA;
++  --color-accent-800: #3730A3;
++  --color-accent-900: #312E81;
++  --color-accent-950: #1E1B4B;
+ 
+ 
+   /* The app's neutral ramp. Emitted (rather than left to Tailwind's
+@@ -59,7 +59,7 @@
+   /* Semantic chrome surfaces (dark mode swaps these; see THEME:dark). */
+   --color-page: #ffffff;
+   --color-surface: #ffffff;
+-  --color-brand-ink: #7E2059;
++  --color-brand-ink: #075985;
+   /* THEME:colors:end */
+ }
+ 
+@@ -69,9 +69,9 @@
+ 
+ :root {
+   /* THEME:root:start (generated from src/theme.config.mjs - do not edit by hand) */
+-  --oc-brand-start: #6D1E50;
++  --oc-brand-start: #0B2A45;
+   --oc-brand-mid: var(--color-brand-600);
+-  --oc-brand-end: #C84B9A;
++  --oc-brand-end: #5661DB;
+   --oc-gradient: linear-gradient(135deg, var(--oc-brand-start) 0%, var(--oc-brand-mid) 45%, var(--oc-brand-end) 100%);
+ 
+   --color-selection: #2563eb;
+@@ -84,31 +84,31 @@
+ 
+   /* Non-token chrome details that flip with the theme (static, hand-edited). */
+   --oc-scrollbar: #d4d4d8;
+-  --oc-panel-dot: rgba(22, 10, 18, 0.07);
++  --oc-panel-dot: rgba(11, 17, 32, 0.07);
+   --oc-swatch-border: rgba(0, 0, 0, 0.12);
+ }
+ 
+ /* THEME:dark:start (generated from src/theme.config.mjs - do not edit by hand) */
+ .dark {
+-  --color-page: #111114;
+-  --color-surface: #1b1b20;
+-  --color-brand-ink: #E195C7;
+-
+-  --color-neutral-50: #161619;
+-  --color-neutral-100: #1e1e23;
+-  --color-neutral-200: #2a2a31;
+-  --color-neutral-300: #3a3a42;
+-  --color-neutral-400: #8f8f9a;
+-  --color-neutral-500: #a5a5b0;
+-  --color-neutral-600: #c2c2cb;
+-  --color-neutral-700: #d8d8de;
+-  --color-neutral-800: #e8e8ed;
+-  --color-neutral-900: #f4f4f6;
+-  --color-neutral-950: #fbfbfc;
+-
+-  --color-brand-50: #2b1424;
+-  --color-brand-100: #3a1b30;
+-  --color-brand-200: #4e2340;
++  --color-page: #0B1120;
++  --color-surface: #151E31;
++  --color-brand-ink: #7DD3FC;
++
++  --color-neutral-50: #0F172A;
++  --color-neutral-100: #182236;
++  --color-neutral-200: #243147;
++  --color-neutral-300: #334155;
++  --color-neutral-400: #8593A8;
++  --color-neutral-500: #A3B1C6;
++  --color-neutral-600: #CBD5E1;
++  --color-neutral-700: #DCE3EC;
++  --color-neutral-800: #E9EEF5;
++  --color-neutral-900: #F1F5F9;
++  --color-neutral-950: #F8FAFC;
++
++  --color-brand-50: #0C2438;
++  --color-brand-100: #10304A;
++  --color-brand-200: #164463;
+ }
+ 
+ /* Escape hatch: subtrees that must stay light even under a dark app chrome
+@@ -118,7 +118,7 @@
+   color-scheme: light;
+   --color-page: #ffffff;
+   --color-surface: #ffffff;
+-  --color-brand-ink: #7E2059;
++  --color-brand-ink: #075985;
+ 
+   --color-neutral-50: #fafafa;
+   --color-neutral-100: #f5f5f5;
+@@ -132,9 +132,9 @@
+   --color-neutral-900: #171717;
+   --color-neutral-950: #0a0a0a;
+ 
+-  --color-brand-50: #FBEFF7;
+-  --color-brand-100: #F6DDEE;
+-  --color-brand-200: #EDBBDC;
++  --color-brand-50: #F0F9FF;
++  --color-brand-100: #E0F2FE;
++  --color-brand-200: #BAE6FD;
+ }
+ /* THEME:dark:end */
+ 
+@@ -151,7 +151,7 @@
+    never restyled: the `.light` escape hatch re-declares these tokens on a
+    nearer ancestor, so document surfaces win inside their own subtrees. */
+ .hc {
+-  --color-brand-ink: #681A49;
++  --color-brand-ink: #0C4A6E;
+ 
+   --color-neutral-50: #f8f8f8;
+   --color-neutral-100: #ededed;
+@@ -169,7 +169,7 @@
+ .hc.dark {
+   --color-page: #000000;
+   --color-surface: #0d0d0d;
+-  --color-brand-ink: #EDBBDC;
++  --color-brand-ink: #BAE6FD;
+ 
+   --color-neutral-50: #0d0d0d;
+   --color-neutral-100: #161616;
+@@ -245,6 +245,10 @@ body {
+   background-clip: text;
+   color: transparent;
+ }
++/* The gradient starts near black, which disappears on the dark chrome. */
++.dark .oc-gradient-text {
++  background-image: linear-gradient(135deg, var(--color-brand-300), var(--color-accent-300));
++}
+ 
+ /* Auth showcase: gentle float for the floating design cards + a staggered
+    entrance, and a subtle dotted grid for brand surfaces. */
+@@ -267,15 +271,15 @@ body {
+ }
+ .oc-reaction-rise { animation: oc-reaction-rise 2.2s ease-out forwards; }
+ /* The canvas floor (mirrors the marketing site): the brand ink surface with a
+-   design-tool dot grid, two slow ambient plum blobs, and film grain, used
++   design-tool dot grid, two slow ambient blobs, and film grain, used
+    behind the auth showcase and landing cards so the app opens on the same
+-   stage the marketing sets. Ink #160A12 is a brand SURFACE constant (like the
++   stage the marketing sets. Ink #0B1120 is a brand SURFACE constant (like the
+    logo's paper), not the app accent, which stays in theme.config.mjs. */
+ .oc-floor {
+-  background: #160a12;
++  background: #0b1120;
+ }
+ .oc-floor-grid {
+-  background-image: radial-gradient(circle, rgba(251, 247, 250, 0.13) 1px, transparent 1.4px);
++  background-image: radial-gradient(circle, rgba(248, 250, 252, 0.13) 1px, transparent 1.4px);
+   background-size: 28px 28px;
+   -webkit-mask-image: radial-gradient(140% 120% at 50% 30%, #000 55%, transparent 100%);
+   mask-image: radial-gradient(140% 120% at 50% 30%, #000 55%, transparent 100%);
+diff --git a/frontend/src/theme.config.mjs b/frontend/src/theme.config.mjs
+index d3c340b5c2d58b5805118563a78f1c379b247967..76a2845a18c78b1e9c10fc8954b6cc1e528eb08b 100644
+--- a/frontend/src/theme.config.mjs
++++ b/frontend/src/theme.config.mjs
+@@ -15,45 +15,45 @@ export const theme = {
+   name: "HyCanvas",
+ 
+   // Primary brand accent. brand-600 is the main interactive color (buttons,
+-  // active states); brand-500 drives focus rings. Currently: Plum.
++  // active states); brand-500 drives focus rings. Currently: Evening blue.
+   brand: {
+-    50: "#FBEFF7",
+-    100: "#F6DDEE",
+-    200: "#EDBBDC",
+-    300: "#E195C7",
+-    400: "#CF67A8",
+-    500: "#B73E88",
+-    600: "#9B2C72",
+-    700: "#7E2059",
+-    800: "#681A49",
+-    900: "#54163B",
+-    950: "#3E1030",
++    50: "#F0F9FF",
++    100: "#E0F2FE",
++    200: "#BAE6FD",
++    300: "#7DD3FC",
++    400: "#2190CE",
++    500: "#0A7ABF",
++    600: "#0369A1",
++    700: "#075985",
++    800: "#0C4A6E",
++    900: "#0B3B59",
++    950: "#082F49",
+   },
+ 
+-  // Secondary accent (used sparingly + as the gradient end). Currently fuchsia.
++  // Secondary accent (used sparingly + as the gradient end). Currently indigo.
+   accent: {
+-    50: "#FCEAF4",
+-    100: "#FAD5E9",
+-    200: "#F4AFD3",
+-    300: "#EE8FC2",
+-    400: "#E07AB8",
+-    500: "#D6409A",
+-    600: "#B82F80",
+-    700: "#8E2563",
+-    800: "#6B1C4A",
+-    900: "#4F1537",
+-    950: "#350D24",
++    50: "#EEF2FF",
++    100: "#E0E7FF",
++    200: "#C7D2FE",
++    300: "#A5B4FC",
++    400: "#818CF8",
++    500: "#6366F1",
++    600: "#4F46E5",
++    700: "#4338CA",
++    800: "#3730A3",
++    900: "#312E81",
++    950: "#1E1B4B",
+   },
+ 
+   // Identity gradient stops, promoted to first-class tokens (neutral names so
+   // they survive any rebrand). `mid` references the brand scale so it tracks the
+   // primary automatically. start/end are bespoke so the sweep can be richer than
+-  // a single scale step. Currently: deep plum -> plum -> magenta.
++  // a single scale step. Currently: night -> evening blue -> dusk indigo.
+   gradient: {
+     angle: "135deg",
+-    start: "#6D1E50",
++    start: "#0B2A45",
+     mid: "var(--color-brand-600)",
+-    end: "#C84B9A",
++    end: "#5661DB",
+   },
+ 
+   // Dark mode for the APP CHROME only (design content is never themed; the
+@@ -96,27 +96,27 @@ export const theme = {
+   },
+ 
+   dark: {
+-    page: "#111114",
+-    surface: "#1b1b20",
++    page: "#0B1120",
++    surface: "#151E31",
+     neutral: {
+-      50: "#161619",
+-      100: "#1e1e23",
+-      200: "#2a2a31",
+-      300: "#3a3a42",
+-      400: "#8f8f9a",
+-      500: "#a5a5b0",
+-      600: "#c2c2cb",
+-      700: "#d8d8de",
+-      800: "#e8e8ed",
+-      900: "#f4f4f6",
+-      950: "#fbfbfc",
++      50: "#0F172A",
++      100: "#182236",
++      200: "#243147",
++      300: "#334155",
++      400: "#8593A8",
++      500: "#A3B1C6",
++      600: "#CBD5E1",
++      700: "#DCE3EC",
++      800: "#E9EEF5",
++      900: "#F1F5F9",
++      950: "#F8FAFC",
+     },
+     brand: {
+-      50: "#2b1424",
+-      100: "#3a1b30",
+-      200: "#4e2340",
++      50: "#0C2438",
++      100: "#10304A",
++      200: "#164463",
+     },
+-    brandInk: "#E195C7",
++    brandInk: "#7DD3FC",
+   },
+ 
+   // High-contrast mode for the APP CHROME only (F38 FR-4), an axis orthogonal
+@@ -142,7 +142,7 @@ export const theme = {
+         900: "#000000",
+         950: "#000000",
+       },
+-      brandInk: "#681A49",
++      brandInk: "#0C4A6E",
+     },
+     dark: {
+       page: "#000000",
+@@ -160,7 +160,7 @@ export const theme = {
+         900: "#ffffff",
+         950: "#ffffff",
+       },
+-      brandInk: "#EDBBDC",
++      brandInk: "#BAE6FD",
+     },
+   },
+ 

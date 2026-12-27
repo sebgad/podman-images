@@ -1,0 +1,51 @@
+{
+  "name": "Porchboard",
+  "palettes": [
+    {
+      "id": "p-porchboard-brand",
+      "name": "Brand",
+      "colors": [
+        { "id": "s-evening", "role": "primary", "name": "Evening blue", "hex": "#0369A1" },
+        { "id": "s-dusk", "role": "accent", "name": "Dusk indigo", "hex": "#5661DB" },
+        { "id": "s-night", "role": "deep", "name": "Night", "hex": "#0B2A45" },
+        { "id": "s-mist", "role": "tint", "name": "Mist", "hex": "#E0F2FE" },
+        { "id": "s-ink", "role": "ink", "name": "Ink", "hex": "#0F172A" },
+        { "id": "s-paper", "role": "paper", "name": "Paper", "hex": "#F8FAFC" }
+      ]
+    },
+    {
+      "id": "p-porchboard-gradient",
+      "name": "Gradient",
+      "colors": [
+        { "id": "s-deep-blue", "role": "gradient start", "name": "Deep blue", "hex": "#075985" },
+        { "id": "s-indigo", "role": "gradient end", "name": "Indigo", "hex": "#4F46E5" }
+      ]
+    }
+  ],
+  "fonts": [
+    { "id": "f-heading", "role": "heading", "fontFamily": "Plus Jakarta Sans", "defaultStyle": { "weight": 800 } },
+    { "id": "f-body", "role": "body", "fontFamily": "Plus Jakarta Sans", "defaultStyle": { "weight": 500 } }
+  ],
+  "logos": [
+    { "id": "l-logo", "label": "Porchboard logo", "file": "hycanvas-logo-ink.png", "dark": "hycanvas-logo-paper.png", "minSizePx": 96, "clearSpaceRatio": 0.25 },
+    { "id": "l-mark", "label": "Porchboard mark", "file": "hycanvas-mark-ink.png", "dark": "hycanvas-mark-paper.png", "minSizePx": 24, "clearSpaceRatio": 0.25 },
+    { "id": "l-tile", "label": "Porchboard app tile", "file": "hycanvas-tile.png", "minSizePx": 24, "clearSpaceRatio": 0.2 },
+    { "id": "l-logo-color", "label": "Porchboard logo in colour", "file": "hycanvas-logo-color.png", "minSizePx": 96, "clearSpaceRatio": 0.25 }
+  ],
+  "voice": {
+    "tone": ["confident", "plain-spoken", "warm", "specific"],
+    "doSay": [
+      "lead with what the reader can make",
+      "say that everything is free, with no tiers, paywalls or watermarks",
+      "mention self-hosting and bring-your-own AI keys where they matter",
+      "keep sentences short and concrete"
+    ],
+    "dontSay": [
+      "compare Porchboard with other design tools",
+      "use buzzwords such as seamless, unlock, supercharge or game-changing",
+      "call anything enterprise-grade, best-in-class or world-class",
+      "use long dashes"
+    ],
+    "sampleCopy": "Design anything, own everything. Brief in, beautiful deck out: tell Porchboard what you need and it composes a finished, on-brand presentation you can edit, export and share. Free and open source."
+  }
+}

@@ -1,0 +1,218 @@
+diff --git a/frontend/src/components/SourceNotice.test.tsx b/frontend/src/components/SourceNotice.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..43f28dc5037e52eb031ed6762c7a1debf0fd4885
+--- /dev/null
++++ b/frontend/src/components/SourceNotice.test.tsx
+@@ -0,0 +1,67 @@
++// @vitest-environment jsdom
++
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { cleanup, render, screen, waitFor } from "@testing-library/react";
++
++const known = {
++  getImmichStatus: vi.fn(),
++  resolveShareLinkFile: vi.fn(),
++};
++// The pages load unrelated records on mount; those stay unanswered.
++const oc = new Proxy(known, {
++  get: (t, name) => (name in t ? t[name as keyof typeof t] : () => new Promise(() => {})),
++});
++vi.mock("@/lib/sdk", () => ({ oc, resolveAssetUrl: (u: string) => u, ssoLinkUrl: () => "", authStartUrl: () => "" }));
++vi.mock("@/components/ui/Toast", () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
++vi.mock("next/router", () => {
++  const router = { isReady: true, query: {}, push: vi.fn(), replace: vi.fn() };
++  return { useRouter: () => router };
++});
++vi.mock("next/dynamic", () => ({ default: () => () => <div>the design</div> }));
++vi.mock("@/lib/push", () => ({ getPushState: () => new Promise(() => {}), enablePush: vi.fn(), disablePush: vi.fn() }));
++const auth = { status: "anon", bootstrap: vi.fn(), user: { id: "u1", name: "Ada", email: "ada@example.com" } };
++vi.mock("@/store/auth", () => ({ useAuth: (pick: (s: typeof auth) => unknown) => pick(auth) }));
++
++const { AuthForm } = await import("./auth/AuthForm");
++const { SettingsApp } = await import("./settings/SettingsApp");
++const { settingsTabs } = await import("./settings/tabs");
++const { default: SharedLinkPage } = await import("@/pages/shared");
++
++const SOURCE = "https://github.com/sebgad/podman-images/tree/main/porchboard";
++const offered = () => {
++  const links = screen.getAllByRole("link", { name: "Source code" });
++  expect(links.map((l) => l.getAttribute("href"))).toEqual([SOURCE]);
++};
++
++beforeEach(() => {
++  cleanup();
++  known.getImmichStatus.mockResolvedValue({ available: false, connected: false });
++  known.resolveShareLinkFile.mockResolvedValue({ mode: "view", file: { title: "Poster", pages: [{ width: 10, height: 10 }] } });
++});
++
++describe("the source of this modified version is offered", () => {
++  it.each(["login", "signup"] as const)("on the %s page", (mode) => {
++    render(<AuthForm mode={mode} />);
++    offered();
++  });
++
++  it.each(settingsTabs)("on the %s settings tab, without an Immich server too", (tab) => {
++    render(<SettingsApp tab={tab} />);
++    offered();
++  });
++
++  it.each(["", "?embed=1", "?remote=1"])("to a visitor of a shared link%s", async (search) => {
++    window.history.replaceState(null, "", `/shared/t1/${search}`);
++    render(<SharedLinkPage />);
++    await waitFor(() => expect(screen.queryByText(search === "?remote=1" ? "Poster" : "the design")).toBeTruthy());
++    offered();
++  });
++
++  it("to a visitor whose shared link does not open", async () => {
++    window.history.replaceState(null, "", "/shared/t1/");
++    known.resolveShareLinkFile.mockRejectedValue(new Error("gone"));
++    render(<SharedLinkPage />);
++    await screen.findByRole("heading");
++    offered();
++  });
++});
+diff --git a/frontend/src/components/SourceNotice.tsx b/frontend/src/components/SourceNotice.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f226115a258ac6698f2d7d4b5a3f454d26f516f
+--- /dev/null
++++ b/frontend/src/components/SourceNotice.tsx
+@@ -0,0 +1,15 @@
++// The offer of this modified version's source that section 13 of the AGPL asks
++// for. Shown wherever someone can use the app: sign-in, shared links, settings.
++
++import { tr } from "@/lib/i18n";
++
++const SOURCE_URL = "https://github.com/sebgad/podman-images/tree/main/porchboard";
++
++export function SourceNotice({ className = "" }: { className?: string }) {
++  return (
++    <p className={`text-xs ${className}`}>
++      {tr("settings.immich_modified_version")}{" "}
++      <a href={SOURCE_URL} target="_blank" rel="noreferrer" className="font-medium underline">{tr("settings.immich_source_code")}</a>
++    </p>
++  );
++}
+diff --git a/frontend/src/components/auth/AuthForm.tsx b/frontend/src/components/auth/AuthForm.tsx
+index 98ab54d1b941f272d7ddc3991468625233a811ef..abd1f97d5d53f88f69a8ecd55591e3b28e6787e2 100644
+--- a/frontend/src/components/auth/AuthForm.tsx
++++ b/frontend/src/components/auth/AuthForm.tsx
+@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/Input";
+ import { CanvasBackdrop } from "@/components/ui/CanvasBackdrop";
+ import { CanvasFloor } from "@/components/ui/CanvasFloor";
+ import { Logo } from "@/components/ui/Logo";
++import { SourceNotice } from "@/components/SourceNotice";
+ import { tr } from "@/lib/i18n";
+ 
+ // Capability chips that position the breadth of the product on the brand panel.
+@@ -631,6 +632,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
+           )}
+           </>
+           )}
++          <SourceNotice className="mt-8 text-center text-neutral-500" />
+         </div>
+       </div>
+     </div>
+diff --git a/frontend/src/components/settings/ImmichSettings.test.tsx b/frontend/src/components/settings/ImmichSettings.test.tsx
+index 480b0f846a088bf80ad932f5eb7963d993752488..0b7363f238ccccaf0fadca00cfb82e6ab8b7fd60 100644
+--- a/frontend/src/components/settings/ImmichSettings.test.tsx
++++ b/frontend/src/components/settings/ImmichSettings.test.tsx
+@@ -99,12 +99,6 @@ describe("ImmichSettings", () => {
+     expect(known.disconnectImmich).toHaveBeenCalledTimes(1);
+   });
+ 
+-  it("links to the source of this modified version", async () => {
+-    render(<ImmichSettings />);
+-    await field();
+-    expect(screen.getByRole("link", { name: /source/i }).getAttribute("href")).toBe("https://github.com/sebgad/podman-images");
+-  });
+-
+   it("says so when the status cannot be loaded", async () => {
+     known.getImmichStatus.mockRejectedValue(new Error("offline"));
+     render(<ImmichSettings />);
+diff --git a/frontend/src/components/settings/ImmichSettings.tsx b/frontend/src/components/settings/ImmichSettings.tsx
+index ed64cb78f2aa8fda3c2ae64639ef9eaa443f379b..785e4eb728c17a7feaf19533efb1b5ccb157447a 100644
+--- a/frontend/src/components/settings/ImmichSettings.tsx
++++ b/frontend/src/components/settings/ImmichSettings.tsx
+@@ -16,7 +16,6 @@ import { useToast } from "@/components/ui/Toast";
+ 
+ // i18n-ignore: permission names exactly as Immich lists them.
+ const PERMISSIONS = ["asset.read", "asset.view", "asset.download", "album.read"];
+-const SOURCE_URL = "https://github.com/sebgad/podman-images";
+ 
+ export function ImmichSettings() {
+   const toast = useToast();
+@@ -115,10 +114,6 @@ export function ImmichSettings() {
+           </>
+         )}
+       </div>
+-      <p className="mt-5 border-t border-neutral-100 pt-4 text-xs text-neutral-500">
+-        {tr("settings.immich_modified_version")}{" "}
+-        <a href={SOURCE_URL} target="_blank" rel="noreferrer" className="font-medium text-brand-ink hover:underline">{tr("settings.immich_source_code")}</a>
+-      </p>
+     </section>
+   );
+ }
+diff --git a/frontend/src/components/settings/SettingsApp.tsx b/frontend/src/components/settings/SettingsApp.tsx
+index 08b26b0c017f117528d649b472fd8bd42b774792..0cb30f97efc11a0acf6a94fed5a06fc40f1ddd02 100644
+--- a/frontend/src/components/settings/SettingsApp.tsx
++++ b/frontend/src/components/settings/SettingsApp.tsx
+@@ -24,6 +24,7 @@ import { Modal } from "@/components/ui/Modal";
+ import { settingsPath, type SettingsTab } from "./tabs";
+ import { PersonalAiSettings } from "./PersonalAiSettings";
+ import { ImmichSettings } from "./ImmichSettings";
++import { SourceNotice } from "@/components/SourceNotice";
+ import { useImmichStatus } from "@/lib/immich";
+ import { tr } from "@/lib/i18n";
+ import { apiCodeMessage, CodedError, userMessage } from "@/lib/errors";
+@@ -740,6 +741,7 @@ export function SettingsApp({ tab: urlTab }: { tab: SettingsTab | null }) {
+ 
+           {tab === "ai" && <PersonalAiSettings />}
+           {tab === "immich" && <ImmichSettings />}
++          <SourceNotice className="text-neutral-500" />
+         </main>
+       </div>
+ 
+diff --git a/frontend/src/pages/shared.tsx b/frontend/src/pages/shared.tsx
+index a6b35a8cb2abc6ff213fdf726eb6794aa2e9c9b7..e1d89a11fdda6111a1ca4a15d37edb75a45f1386 100644
+--- a/frontend/src/pages/shared.tsx
++++ b/frontend/src/pages/shared.tsx
+@@ -23,6 +23,7 @@ import { oc } from "@/lib/sdk";
+ import { useAuth } from "@/store/auth";
+ import { CanvasFloor } from "@/components/ui/CanvasFloor";
+ import { Logo } from "@/components/ui/Logo";
++import { SourceNotice } from "@/components/SourceNotice";
+ import { Button } from "@/components/ui/Button";
+ import { Input } from "@/components/ui/Input";
+ import { tr } from "@/lib/i18n";
+@@ -85,6 +86,7 @@ function RemoteControlScreen({ token, password, title }: { token: string; passwo
+       </div>
+       <button onClick={() => void send("blank")} disabled={code.trim().length < 4} className="w-full max-w-sm rounded-2xl bg-white/10 py-4 text-sm font-semibold active:bg-white/20 disabled:opacity-30">{tr("page.blank_screen")}</button>
+       <div className="text-center text-xs text-white/40">{tr("page.enter_the_code_shown_on_the_presenters_screen")}</div>
++      <SourceNotice className="text-center text-white/60" />
+     </div>
+   );
+ }
+@@ -242,6 +244,7 @@ export default function SharedLinkPage() {
+           </Head>
+           <div className="flex h-dvh flex-col bg-neutral-100">
+             <SharedViewer doc={state.file} token={embedToken || undefined} password={password || undefined} />
++            <SourceNotice className="shrink-0 px-2 py-0.5 text-center text-neutral-500" />
+           </div>
+         </>
+       );
+@@ -283,6 +286,7 @@ export default function SharedLinkPage() {
+             token={token || undefined}
+             password={password || undefined}
+           />
++          <SourceNotice className="shrink-0 px-4 py-2 text-center text-neutral-500" />
+         </div>
+       </>
+     );
+@@ -352,6 +356,7 @@ export default function SharedLinkPage() {
+               </Link>
+             </>
+           )}
++          <SourceNotice className="mt-8 text-center text-neutral-500" />
+         </div>
+       </main>
+     </>

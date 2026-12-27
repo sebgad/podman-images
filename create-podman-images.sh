@@ -14,7 +14,7 @@ TARGET_FILES=("build.sh" "push.sh" "check.sh")
 
 # Built after all others: it compiles for a long time, and if it runs out of
 # memory or time, the others are already published.
-LAST="hycanvas-immich/"
+LAST="porchboard/"
 
 # Runs from its own directory, so it works from anywhere.
 cd "$(dirname "$0")" || exit 1

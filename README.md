@@ -3,13 +3,13 @@
 Rebuilds of upstream images with their packages upgraded, published as
 `docker.io/sebgad/<directory>`.
 
-[hycanvas-immich](hycanvas-immich/) is more than that: HyCanvas built from source with
-a patch that adds an Immich panel.
+[porchboard](porchboard/) is more than that: a modified HyCanvas, built from source under
+its own name, with an Immich panel.
 
 `create-podman-images.sh` runs `build.sh`, `push.sh` and `check.sh` in every
 image directory. A failing step skips the rest of that image, so a broken build
 is never pushed. The other images still run, and the script exits non-zero if
-any image failed. `hycanvas-immich` takes longest and runs last.
+any image failed. `porchboard` takes longest and runs last.
 
 `check.sh` scans the published image with trivy through `scan-image.sh`. Run by
 hand, it prints trivy's table. With `REPORT_DIR` set, as on the image builder
